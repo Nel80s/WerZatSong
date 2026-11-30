@@ -2,11 +2,11 @@
 """
 match_server.py - LOCAL ADDITION to audfprint (not upstream).
 
-`audfprint.py match`, kept running. scripts/audfprint.js used to start a new
-Python for every database file of a search - tens of thousands of them, each one
-spending roughly 2.8 s importing numpy, scipy and joblib before it matched
-anything. Now each worker thread starts this once and hands it one database
-file at a time.
+`audfprint.py match`, kept running. Each worker thread of scripts/audfprint.js
+starts this once and hands it one database file at a time, so Python's
+start-up and the imports of numpy, scipy and joblib happen once per process
+instead of once for each of the tens of thousands of database files of a
+search.
 
 Every file goes through the command line's own code: options are parsed with
 audfprint.py's USAGE, the analyzer, matcher and reporter come from its setup_*
@@ -27,7 +27,7 @@ Protocol, one JSON object per line:
             {"dbase": "<same>", "ok": false, "error": "<one line>"}
 End of stdin ends the process.
 
-LOCAL MODIFICATION (2026-11-11, load speed): a request may add
+LOCAL MODIFICATION (load speed): a request may add
 "trusted": [size, "mtime_ns"], what this file was when its checksum was last
 verified; if it still is that, it is read without the CRC32. A reply to a file
 that loaded says what was read: "size", "mtime_ns" (a string) and "verified"
@@ -35,7 +35,7 @@ that loaded says what was read: "size", "mtime_ns" (a string) and "verified"
 inflated into the same memory, as this process holds one at a time. Both are
 explained in hash_table.py (_read_pklz).
 
-LOCAL MODIFICATION (2026-11-11, read ahead): a request may also add
+LOCAL MODIFICATION (read ahead): a request may also add
 "next": "<the .pklz this matcher is asked for after this one>". A thread reads
 that file into memory while this one is inflated and matched, so the next
 load does not have to wait for the disk: reading and computing overlap
@@ -48,14 +48,13 @@ matcher holds the table, the file it is inflating and the next file, and
 that has to stay within the memory werzatsong.js counts per thread
 (MATCHER_PEAK_BYTES).
 
-LOCAL MODIFICATION (2026-11-12, disk priority): DISK_PRIORITY=normal in .env
+LOCAL MODIFICATION (disk priority): DISK_PRIORITY=normal in .env
 makes this process read at normal I/O priority. It only matters on Windows,
 when the search was started at low I/O priority (a process inherits its I/O
 priority from the program that starts it). At low I/O priority requests are
-served one after the other, so all matchers together get what a single reader
-gets from the drive (in one test 335 to 400 MiB/s, against 813 for 16 readers
-at normal priority). The CPU priority is left as it is. Without the setting
-nothing changes.
+served one after the other, so all matchers together get about what a single
+reader gets from the drive. The CPU priority is left as it is. Without the
+setting nothing changes.
 
 Re-apply this if audfprint is ever updated from upstream.
 """

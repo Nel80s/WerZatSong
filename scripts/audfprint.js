@@ -4,15 +4,11 @@
  * a time by a Python matcher it keeps running (libs/audfprint/match_server.py,
  * the same code as `audfprint.py match`).
  *
- * A shard that cannot be matched - a corrupt or truncated .pklz, a MemoryError,
- * a shard deleted mid-run - is reported and skipped; it never takes the run
- * down with it. Previously a failed match rejected inside the worker, the
- * rejection went unhandled, the worker died with the rest of its chunk, and the
- * primary waited forever for shards that would never report. A single corrupt
- * shard could hang a whole run that way.
+ * A shard that cannot be matched (a corrupt or truncated .pklz, a MemoryError,
+ * a shard deleted mid-run) is reported and skipped; it never takes the run
+ * down with it, and the primary never waits for a shard that cannot report.
  *
- * As in the original version of this script (only the ~2, ~3 names below are
- * new):
+ * Scheduling and temp files:
  *   - scheduling is round-robin: shard i goes to worker i % threads, in order;
  *   - a shard being matched has a temp/<shard>.match.txt, created before its
  *     match starts and deleted once its results are folded in (the 2nd, 3rd ...
@@ -29,7 +25,7 @@
  * to do). Both JSON files are written a few thousand entries per line (see
  * utils/bigjson.js), _results.json only when the search starts and ends.
  *
- * Load speed (2026-11-11): checksums are verified once.
+ * Load speed: checksums are verified once.
  * Every .pklz is a gzip file, and verifying its CRC32 costs about a quarter
  * of loading it. The matcher reports each file whose checksum it verified
  * (size and modification time, read from the open file), the primary keeps
@@ -39,11 +35,11 @@
  * every length are still checked). A file is verified again when it changes
  * and anyway every CHECKSUM_REVERIFY_DAYS days, give or take half, so that not
  * all files come due at once. VERIFY_CHECKSUMS=always (environment or .env)
- * verifies every file on every search, as before.
+ * verifies every file on every search.
  *
- * Read ahead (2026-11-11): with each shard a worker
- * tells its matcher which shard it will ask for next, and the matcher reads
- * that file while it matches the current one (libs/audfprint/match_server.py).
+ * Read ahead: with each shard a worker tells its matcher which shard it will
+ * ask for next, and the matcher reads that file while it matches the current
+ * one (libs/audfprint/match_server.py).
  *
  * --timeout <seconds>: a shard whose matcher has not answered by then is
  * reported as failed and its matcher stopped (the next shard starts a new one),
@@ -62,7 +58,8 @@ const { readObjectLines, writeObjectLines } = require('../utils/bigjson')
 const consts = require('../utils/consts')
 const { t } = require('../utils/i18n')
 
-dotenv.config()
+// WerZatSong's own .env, wherever it is started from.
+dotenv.config({ path: consts.ENV_FILE })
 
 const { argv } = yargs(hideBin(process.argv))
 
@@ -72,25 +69,24 @@ const CHECKPOINT_VERSION = 1
 const RESULTS_FLUSH_MS = 60_000 // keep the checkpoint roughly current without rewriting it per shard
 const STDERR_TAIL_BYTES = 4096
 // Between a minute and a day. Node's timers hold at most 2^31 - 1 ms (24.8
-// days) and fire at once when given more, which failed every shard on the spot.
+// days) and fire at once when given more, which would fail every shard at once.
 const SHARD_TIMEOUT_MS = Math.min(Math.max(60, Number(argv.timeout) || 900), 24 * 60 * 60) * 1000
 
 const MATCH_SUFFIX = '.match.txt'
 
 // Verified checksums: see the header.
-const VERIFIED_FILE = join(consts.INPUT_FOLDER, '..', 'cache', 'pklz-verified.json')
+const VERIFIED_FILE = join(consts.CACHE_FOLDER, 'pklz-verified.json')
 const VERIFIED_VERSION = 1
 const CHECKSUM_REVERIFY_DAYS = 30
 const VERIFY_ALWAYS = String(process.env.VERIFY_CHECKSUMS || '').trim().toLowerCase() === 'always'
 
 // The temp file each shard's matches are collected in. A file name can turn up
-// in several database folders - copies, or different files that happen to share
-// a name - and when two of them shared one temp file and were matched at the
-// same time, the first to finish was folded in and deleted while the other was
-// still writing to it: the rest of that shard's matches were lost without a
-// word. So the first shard with a name keeps "<name>.match.txt" as before, and
-// the n-th gets "<name>~n.match.txt". Counted without case, as NTFS compares
-// names.
+// in several database folders (copies, or different files that happen to share
+// a name). If two of them shared one temp file and were matched at the same
+// time, the first to finish would be folded in and deleted while the other was
+// still writing to it, and the rest of that shard's matches would be lost. So
+// the first shard with a name gets "<name>.match.txt" and the n-th gets
+// "<name>~n.match.txt". Counted without case, as NTFS compares names.
 function assignMatchFiles(fingerprints){
     const seen = new Map()
     return fingerprints.map(fingerprint => {
@@ -114,11 +110,10 @@ function splitCommand(command){
  * Worker side
  *
  * Each worker keeps one Python matcher running and hands it one shard at a
- * time. It used to start `audfprint.py match` for every shard, and Python's
- * start-up and imports (numpy, scipy, joblib) took about 2.8 s each time -
- * hours of CPU time over the tens of thousands of shards of a big search.
- * The matcher runs the command line's own code, so what it writes for a
- * shard is what `audfprint.py match` printed for it. If it dies, only the
+ * time, so Python's start-up and imports (numpy, scipy, joblib) happen once
+ * per matcher instead of once per shard. The matcher runs the command line's
+ * own code, so what it writes for a shard is what `audfprint.py match` prints
+ * for it. If it dies, only the
  * shard it was on is lost and the next shard starts a new one; every
  * SHARDS_PER_MATCHER shards it is replaced anyway, so nothing it holds can
  * build up over a long run.
@@ -147,8 +142,8 @@ function startMatcher(){
     }
     const { exe, preArgs } = splitCommand(process.env.PYTHON_COMMAND)
     try {
-        // Argument array, no shell. The options of the former per-shard
-        // `audfprint.py match` call; --dbase comes with each request.
+        // Argument array, no shell. The same options as `audfprint.py match`;
+        // --dbase comes with each request.
         state.child = spawn(exe, [
             ...preArgs,
             MATCH_SERVER,
@@ -231,6 +226,13 @@ function matchFingerprint({ fingerprint, matchFile, trusted }, next){
 }
 
 function runWorker(){
+    // A worker ends this way when the search is stopped (werzatsong.js gone
+    // with its primary). Its matcher would otherwise finish the database file
+    // it is on first, and write into temp/ after a new search had emptied it.
+    process.on('exit', () => {
+        try { matcher?.child?.kill() }
+        catch { /* already gone */ }
+    })
     process.on('message', async ({ tasks }) => {
         for(let index = 0; index < tasks.length; index++){
             const task = tasks[index]
@@ -291,8 +293,8 @@ function sleepSync(ms){
 
 // Written under a temporary name and renamed into place: a crash mid-write
 // leaves the previous file, never half of a new one. Windows refuses to replace
-// a file another program has open - Defender scanning it, an editor, a backup
-// tool - so the rename is retried for about two seconds before it gives up.
+// a file another program has open (Defender scanning it, an editor, a backup
+// tool), so the rename is retried for about two seconds before it gives up.
 function writeAtomically(path, text){
     replaceAtomically(path, partial => writeFileSync(partial, text, 'utf-8'))
 }
@@ -398,8 +400,8 @@ function runPrimary(){
     // Only ever called between two folds (from the fold chain or after it), so
     // the checkpoint's shard list and results always describe the same shards.
     // Both are written line by line (utils/bigjson.js): as one string, the
-    // results of a large search outgrow the longest string Node can hold (about
-    // 512 MB) and every save failed with "Invalid string length".
+    // results of a large search can outgrow the longest string Node can hold
+    // (about 512 MB), and the save would fail with "Invalid string length".
     const saveResults = () => replaceAtomically(consts.RESULTS_FILE, partial => writeObjectLines(partial, results))
     const saveCheckpoint = () => replaceAtomically(CHECKPOINT_FILE, partial =>
         writeObjectLines(partial, results, { head: { version: CHECKPOINT_VERSION, done }, entriesKey: 'results' }))
@@ -415,9 +417,8 @@ function runPrimary(){
         nextSave = Date.now() + 10 * (Date.now() - started)
     }
     // A save that fails costs that save, never the search: the next one tries
-    // again, and the end of the run tries harder. (An exception here used to
-    // reject the fold chain with nothing to catch it, and Node ended the whole
-    // matching stage.)
+    // again, and the end of the run tries harder. An exception here must not
+    // reject the fold chain, which nothing catches.
     const saveProgress = () => {
         try { writeResults() }
         catch(error){ console.error(t('results_save_retry', { error: error.message })) }

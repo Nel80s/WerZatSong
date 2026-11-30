@@ -3,7 +3,7 @@
  *
  * Every run wipes temp/, precomputed/ and processed/ on start and works out of
  * the shared input/ folder, so two overlapping runs destroy each other's work.
- * Two runs can overlap - started from two terminals, say - so the rule has to
+ * Two runs can overlap (started from two terminals, say), so the rule has to
  * live in the one place every run passes through: werzatsong.js itself, plus
  * this file for a program that has to hold the lock for longer than the run.
  *
@@ -26,7 +26,7 @@ const LOCK_FILE = join(__dirname, '..', 'werzatsong.lock')
 const TOKEN_ENV = 'WERZATSONG_LOCK_TOKEN'
 // Processes that can legitimately own the lock. Anything else holding a
 // recycled pid means the real owner is long gone.
-const OWNER_IMAGES = new Set(['node.exe', 'node', 'powershell.exe', 'pwsh.exe'])
+const OWNER_IMAGES = new Set(['node.exe', 'node', 'nodejs', 'powershell.exe', 'pwsh.exe', 'pwsh'])
 
 const FRESH_LOCK_MS = 10_000
 
@@ -45,13 +45,21 @@ function readLock(){
     }
 }
 
+// The name of the program running as pid, in lower case; null when it can't
+// be found out. On Linux and macOS too: after a restart, the pid of a run that
+// was stopped is soon taken by some other program, and the lock would then
+// keep every run out.
 function imageName(pid){
-    if(process.platform !== 'win32')
-        return null
     try {
-        const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf-8', windowsHide: true, timeout: 10_000 })
-        const match = out.match(/^"([^"]+)"/m)
-        return match ? match[1].toLowerCase() : null
+        if(process.platform === 'win32'){
+            const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf-8', windowsHide: true, timeout: 10_000 })
+            const match = out.match(/^"([^"]+)"/m)
+            return match ? match[1].toLowerCase() : null
+        }
+        // macOS gives the program's path, Linux its name.
+        const out = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 })
+        const name = out.trim().split('/').pop()
+        return name ? name.toLowerCase() : null
     }
     catch {
         return null
@@ -112,7 +120,7 @@ function acquire(owner, { token: inheritToken = process.env[TOKEN_ENV], command 
             if(holder && isHeld(holder))
                 return { acquired: false, holder }
             // Unreadable and brand new: its owner is between creating and
-            // writing it. Not stale - just not readable yet.
+            // writing it. Not stale, just not readable yet.
             if(!holder && fileAgeMs() < FRESH_LOCK_MS)
                 return { acquired: false, holder: null }
             // Stale (dead owner, or an old unreadable file): clear it and try again.

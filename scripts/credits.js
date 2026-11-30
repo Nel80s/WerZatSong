@@ -8,19 +8,39 @@
  *                            date with the online sheet (or rebuilds it from
  *                            listings of pklz files)
  *   npm run credits:report   lists the credits a database's pklz would get
+ *   npm run credits:file     writes a credit file for a package of pklz
  *
- * (node scripts/credits.js update|build|report ...)
+ * (node scripts/credits.js update|build|report|file ...)
  */
 
 const { readFileSync, writeFileSync } = require('node:fs')
-const { join, relative, resolve } = require('node:path')
+const { join, relative, resolve, sep } = require('node:path')
+// Before anything reads the arguments (utils/i18n.js does, for --language):
+// "D:\my pklz\" typed in quotes on Windows arrives glued to the options after
+// it, and option names can be typed in any case (see utils/helpers.js). And
+// PowerShell drops the "--" that ends npm's own options, so a second one is
+// the way to get them through there; elsewhere it reaches the command, and it
+// would hide a --language after it.
+const { normalizeOptionNames, repairArguments } = require('../utils/helpers')
+const argumentsSure = repairArguments(process.argv)
+process.argv.splice(2, process.argv.length - 2, ...process.argv.slice(2).filter(argument => argument !== '--'))
+// The options of every credits command.
+const CREDITS_OPTIONS = ['list', 'sheet', 'report', 'out', 'force', 'fresh', 'save', 'logs', 'database', 'tree', 'output', 'fingerprinted-by', 'suggested-by', 'language']
+normalizeOptionNames(process.argv, CREDITS_OPTIONS, 'l')
 const consts = require('../utils/consts')
 const credits = require('../utils/credits')
 const { creditsLookup, databasePklz, entryKey, fillLogCredits, formatCreditLine, isEmpty, loadCredits, matchedFileOf, pklzOf, resultFiles, syncSheet } = credits
 const { buildIndex, channelCredits, creditsOfRows, familyOf, folderFamilyOf, isNumberOnly, isRootFolder, nameKey, OWN_FOLDER_PARENTS, nameStem, peopleWithCertainty, readSheetPaths, readTabs, sheetCredits, sheetMakersOf, sheetRowsFor } = require('../utils/creditsRules')
-const { listPklz } = require('../utils/database')
+const { creditFileTarget, endsInSeparator, writeCreditFile } = require('../utils/creditFiles')
+const { isFolder, listPklz } = require('../utils/database')
 const { t } = require('../utils/i18n')
+const { folderFromArgument } = require('../utils/input')
 const messages = require('../utils/messages')
+
+// Where the command was typed. npm runs the scripts in WerZatSong's folder
+// and keeps that place in INIT_CWD, so the paths given are taken from there.
+const startedIn = () => process.env.INIT_CWD || process.cwd()
+const fromHere = path => resolve(startedIn(), path)
 
 /* ------------------------------------------------------------------------
  * Listings of pklz files (for credits:build)
@@ -372,15 +392,15 @@ function parseBuildArguments(argv){
             return argv[++i]
         }
         if(argument === '--list')
-            options.lists.push(resolve(value()))
+            options.lists.push(fromHere(value()))
         else if(argument === '--sheet'){
             const sheet = value()
-            options.sheets.push(/^https?:\/\//i.test(sheet) ? sheet : resolve(sheet))
+            options.sheets.push(/^https?:\/\//i.test(sheet) ? sheet : fromHere(sheet))
         }
         else if(argument === '--report')
-            options.report = resolve(value())
+            options.report = fromHere(value())
         else if(argument === '--out')
-            options.out = resolve(value())
+            options.out = fromHere(value())
         else if(argument === '--force')
             options.force = true
         else if(argument === '--fresh')
@@ -690,11 +710,11 @@ function parseUpdateArguments(argv){
         if(argv[i] === '--force')
             options.force = true
         else if(argv[i] === '--save' && i + 1 < argv.length)
-            options.save = resolve(argv[++i])
+            options.save = fromHere(argv[++i])
         else if(argv[i] === '--logs' && i + 1 < argv.length)
-            options.logs = resolve(argv[++i])
+            options.logs = fromHere(argv[++i])
         else if(argv[i] === '--database' && i + 1 < argv.length)
-            options.database = resolve(argv[++i])
+            options.database = fromHere(argv[++i])
         // Read by utils/i18n.js.
         else if(argv[i] === '--language')
             i += 1
@@ -707,7 +727,8 @@ function parseUpdateArguments(argv){
 async function update(args){
     const { save, logs, database: databaseFolder, force } = parseUpdateArguments(args)
     const database = databasePklz(databaseFolder)
-    const known = loadCredits().map
+    // Only the map: the credit files are read once, below.
+    const known = loadCredits({ database: null }).map
     const unknown = new Set(database.map(({ name }) => entryKey(name)).filter(key => key.startsWith('f:') && !known.has(key))).size
     messages.info(t('credits_sync_start'))
     const { messages: said, ok } = await syncSheet({ details: true, save, database, force })
@@ -718,7 +739,9 @@ async function update(args){
     // Even without the sheet, a newer WerZatSong may know more than the
     // result files do.
     messages.info(t('credits_update_logs_start', { folder: logs }))
-    const lookup = creditsLookup(loadCredits()).lookup
+    // The credit files of the database given with --database, not only of
+    // WerZatSong's own.
+    const lookup = creditsLookup(loadCredits({ database: databaseFolder })).lookup
     const result = fillLogCredits(logs, lookup)
     if(!result.exists)
         messages.info(t('credits_update_no_logs', { folder: logs }))
@@ -794,13 +817,17 @@ function parseReportArguments(args){
         argv[option[1]] = option[2] ?? args[++i]
         if(argv[option[1]] === undefined)
             throw new Error(t('report_usage'))
+        if(option[1] !== 'language')
+            argv[option[1]] = fromHere(argv[option[1]])
     }
     return argv
 }
 
 function report(args){
     const argv = parseReportArguments(args)
-    const { lookup } = creditsLookup(loadCredits())
+    // With --database, the credit files of that database: the paths below
+    // are inside it.
+    const { lookup } = creditsLookup(loadCredits(argv.database ? { database: argv.database } : {}))
     if(argv.logs){
         const out = []
         const byHow = new Map()
@@ -874,16 +901,104 @@ function report(args){
 }
 
 /* ------------------------------------------------------------------------
+ * credits:file: a credit file for a package of PKLZ files
+ * --------------------------------------------------------------------- */
+
+function parseFileArguments(args){
+    const argv = { folder: null, fingerprintedBy: [], suggestedBy: [], output: null }
+    for(let i = 0; i < args.length; i++){
+        const option = /^--(fingerprinted-by|suggested-by|output|language)(?:=(.*))?$/.exec(args[i])
+        if(!option){
+            if(String(args[i]).startsWith('--') || argv.folder !== null)
+                throw new Error(t('credits_file_usage'))
+            argv.folder = args[i]
+            continue
+        }
+        const value = option[2] ?? args[++i]
+        if(value === undefined)
+            throw new Error(t('credits_file_usage'))
+        if(option[1] === 'fingerprinted-by')
+            argv.fingerprintedBy.push(value)
+        else if(option[1] === 'suggested-by')
+            argv.suggestedBy.push(value)
+        else if(option[1] === 'output')
+            argv.output = value
+    }
+    if(argv.folder === null || argv.fingerprintedBy.length + argv.suggestedBy.length === 0)
+        throw new Error(t('credits_file_usage'))
+    return argv
+}
+
+function file(args){
+    const argv = parseFileArguments(args)
+    const folder = folderFromArgument(argv.folder, startedIn())
+    if(!isFolder(folder))
+        throw new Error(t('credits_file_no_folder', { folder }))
+    if(listPklz(folder, { skipMerged: true }).files.length === 0)
+        throw new Error(t('credits_file_no_pklz', { folder }))
+    let output = null
+    if(argv.output !== null){
+        const path = folderFromArgument(argv.output, startedIn())
+        if(path === null)
+            throw new Error(t('credits_file_usage'))
+        // A path ending in a separator is a folder, even one that is not
+        // there yet.
+        output = endsInSeparator(argv.output) ? `${path}${sep}` : path
+    }
+    const target = creditFileTarget(folder, output)
+    let written
+    try {
+        written = writeCreditFile(folder, { fingerprinters: argv.fingerprintedBy, suggesters: argv.suggestedBy, output })
+    }
+    catch(error){
+        throw new Error(t('credits_file_cannot_write', { file: target, error: error.message }))
+    }
+    if(written.perFile)
+        messages.info(t('credits_file_per_file', { file: written.output, folder }))
+    messages.success(t('credits_file_written', { file: written.output, count: written.data.files.length }))
+}
+
+/* ------------------------------------------------------------------------
  * Which command
  * --------------------------------------------------------------------- */
 
-const COMMANDS = { build, update, report }
+const COMMANDS = { build, update, report, file }
+
+// When PowerShell takes away the "--" of "npm run credits:file -- ...", npm
+// reads the options as its own: each becomes npm_config_<name>=true in the
+// environment, and only their values reach the command. Only names npm has
+// no setting of its own for are looked at.
+const OWN_OPTIONS = ['fingerprinted_by', 'suggested_by', 'output', 'database', 'tree', 'logs', 'sheet', 'list', 'report', 'out', 'fresh', 'language']
+const npmTookOptions = () => OWN_OPTIONS.some(name => process.env[`npm_config_${name}`] !== undefined)
+
+// The arguments without --language and -l and their values, taken the way
+// utils/i18n.js reads them.
+function withoutLanguage(args){
+    const kept = []
+    for(let i = 0; i < args.length; i++){
+        const argument = String(args[i])
+        if(argument === '--language' || argument === '-l'){
+            if(args[i + 1] !== undefined && !String(args[i + 1]).startsWith('-'))
+                i += 1
+            continue
+        }
+        if(!argument.startsWith('--language=') && !argument.startsWith('-l='))
+            kept.push(args[i])
+    }
+    return kept
+}
 
 if(require.main === module){
-    const [command, ...args] = process.argv.slice(2)
-    const run = COMMANDS[command]
+    // --language and -l were read by utils/i18n.js already.
+    const [command, ...args] = withoutLanguage(process.argv.slice(2))
+    const run = Object.hasOwn(COMMANDS, String(command).toLowerCase()) ? COMMANDS[String(command).toLowerCase()] : null
     Promise.resolve()
         .then(() => {
+            // A guess at them could write a credit file into the wrong folder.
+            if(!argumentsSure)
+                throw new Error(t('arguments_backslash_quote'))
+            if(npmTookOptions())
+                throw new Error(t('credits_npm_took_options', { script: process.env.npm_lifecycle_event || `credits:${command}` }))
             if(!run)
                 throw new Error(t('credits_usage'))
             return run(args)

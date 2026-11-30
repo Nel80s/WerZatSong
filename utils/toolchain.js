@@ -21,6 +21,7 @@ const crypto = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { promisify } = require('node:util')
+const consts = require('./consts')
 const { t } = require('./i18n')
 
 const execFileP = promisify(execFile)
@@ -86,12 +87,12 @@ const firstLine = text => String(text || '').split(/\r?\n/)[0].trim()
 /*
  * commands: { node, python, ffmpeg } as { exe, preArgs } (werzatsong.js's
  * splitCommand of NODE_COMMAND, PYTHON_COMMAND, FFMPEG_COMMAND).
- * needs: { workerNode, python, pythonModules, decoder, trimmer } - which of
- * them this run cannot do without. Anything missing that is not needed is
- * only noted.
+ * needs: { workerNode, python, pythonModules, decoder, trimmer, fpcalc } -
+ * which of them this run cannot do without. Anything missing that is not
+ * needed is only noted.
  */
 async function checkToolchain(commands, needs){
-    const result = { problems: [], notes: [], node: process.version, workerNode: null, python: null, decoder: null, trimmer: null }
+    const result = { problems: [], notes: [], node: process.version, workerNode: null, python: null, decoder: null, trimmer: null, fpcalc: null }
     const report = (needed, text) => (needed ? result.problems : result.notes).push(text)
 
     const running = parseVersion(process.version)
@@ -139,7 +140,30 @@ async function checkToolchain(commands, needs){
         if(result.trimmer && result.decoder?.version && result.trimmer !== result.decoder.version)
             result.notes.push(t('tool_trimmer_differs', { trimmer: result.trimmer, decoder: result.decoder.version }))
     }
+
+    // The system's own fpcalc, on a system WerZatSong has no copy of it for
+    // (utils/consts.js). The copies in libs/fpcalc come with it.
+    if(needs.fpcalc && !consts.FPCALC_BUNDLED){
+        try {
+            result.fpcalc = firstLine(await run({ exe: consts.FPCALC_PROGRAM, preArgs: [] }, ['-version']))
+        }
+        catch(error){
+            result.problems.push(t('tool_fpcalc_missing', { system: `${process.platform} ${process.arch}`, error: error.message.split('\n')[0] }))
+        }
+    }
     return result
+}
+
+// The shazamio Shazam mode runs on (scripts/shazam.py): { version, recent },
+// version being null when python cannot load it.
+const MIN_SHAZAMIO = [0, 9, 0]
+const SHAZAMIO_PROBE = 'import shazamio; from importlib.metadata import version; print(version("shazamio"))'
+async function shazamioVersion(python){
+    let version = null
+    try { version = firstLine(await run(python, ['-c', SHAZAMIO_PROBE])) || null }
+    catch { /* not installed, or it does not load */ }
+    const parsed = parseVersion(version)
+    return { version, recent: Boolean(parsed && atLeast(parsed, MIN_SHAZAMIO)) }
 }
 
 function describeToolchain(result){
@@ -154,12 +178,17 @@ function describeToolchain(result){
         parts.push(`${t('tool_label_decoder')} ${result.decoder.version.replace(/ Copyright.*$/, '')}${result.decoder.path ? ` [${result.decoder.path}]` : ''}`)
     if(result.trimmer)
         parts.push(`${t('tool_label_trimmer')} ${result.trimmer.replace(/ Copyright.*$/, '')}`)
+    if(result.fpcalc)
+        parts.push(result.fpcalc)
     return parts.join(' | ')
 }
 
 // Short tag for everything that shapes a query fingerprint besides the input
 // itself, --trim and --shifts (those are in the cache key already).
-function fingerprintRecipe(result, audfprintDir, trimming){
+// trimEncoding: the FFmpeg settings --trim encodes its copy with. The cache
+// key is made from the file before it is trimmed, so a fingerprint of a copy
+// encoded another way (at 128 kbps, say) is not reused.
+function fingerprintRecipe(result, audfprintDir, trimming, trimEncoding = null){
     const code = {}
     for(const name of FINGERPRINT_CODE){
         try { code[name] = crypto.createHash('sha1').update(readFileSync(join(audfprintDir, name))).digest('hex') }
@@ -174,7 +203,11 @@ function fingerprintRecipe(result, audfprintDir, trimming){
         trimmer: trimming ? (result.trimmer || null) : null,
         code
     }
+    // Only when trimming, so the fingerprints of untrimmed files made before
+    // stay usable.
+    if(trimming && trimEncoding)
+        recipe.trimEncoding = trimEncoding
     return crypto.createHash('sha1').update(JSON.stringify(recipe)).digest('hex').slice(0, 10)
 }
 
-module.exports = { MIN_NODE, MIN_PYTHON, checkToolchain, describeToolchain, fingerprintRecipe }
+module.exports = { MIN_NODE, MIN_PYTHON, checkToolchain, describeToolchain, fingerprintRecipe, shazamioVersion }

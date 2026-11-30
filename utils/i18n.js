@@ -1,9 +1,10 @@
 /*
- * The language WerZatSong talks in.
+ * The language of WerZatSong's texts.
  *
- * Chosen with --language on the command line (English when it is left out).
+ * Chosen with --language on the command line, or LANGUAGE in .env (English
+ * when neither is set).
  * The value is compared without case or accents, so "italian", "Italiano" and
- * "ITALIANO" all work, as do "Portugues" and "francais". An unknown value is
+ * "ITALIANO" all work, as do "francais" and "Portugues". An unknown value is
  * reported in English by werzatsong.js and the run carries on in English.
  *
  * The scripts werzatsong.js starts (scripts/*.js, the audfprint Python code)
@@ -20,6 +21,7 @@ const { readFileSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
 
 const LOCALIZATIONS_FOLDER = join(__dirname, '..', 'localizations')
+const ENV_FILE = join(__dirname, '..', '.env')
 const LANGUAGE_ENV = 'WERZATSONG_LANGUAGE'
 const DEFAULT_LANGUAGE = 'English'
 const STRINGS_FILE = /^console_strings_(.+)\.json$/
@@ -73,13 +75,14 @@ function findLanguages(folder = LOCALIZATIONS_FOLDER){
 
 const LANGUAGES = findLanguages()
 
-// The language a --language value stands for, or null.
+// The language a --language value stands for, by name or by its code
+// ("Italiano", "Italian", "it"), or null.
 function resolveLanguage(value){
     const wanted = fold(value)
     if(wanted === '')
         return null
-    for(const [language, { names }] of Object.entries(LANGUAGES)){
-        if(names.some(name => fold(name) === wanted))
+    for(const [language, { names, code }] of Object.entries(LANGUAGES)){
+        if(code === wanted || names.some(name => fold(name) === wanted))
             return language
     }
     return null
@@ -96,27 +99,55 @@ function languageFromCode(code){
 // as it does in yargs.
 function languageFromArgv(args){
     let found
+    // After --help, a -l with no language is the name of the option to show.
+    let afterHelp = false
     for(let i = 0; i < args.length; i++){
         const arg = String(args[i])
         if(arg === '--')
             break
-        if(arg === '--language'){
+        if(arg === '--help' || /^-[hvul]*h[hvul]*$/.test(arg))
+            afterHelp = true
+        if(arg === '--language' || arg === '-l'){
             const next = args[i + 1]
-            found = next !== undefined && !String(next).startsWith('-') ? String(next) : ''
+            if(next !== undefined && !String(next).startsWith('-'))
+                found = String(next)
+            else if(!afterHelp)
+                found = ''
         }
         else if(arg.startsWith('--language='))
             found = arg.slice('--language='.length)
+        else if(arg.startsWith('-l='))
+            found = arg.slice('-l='.length)
     }
     return found
 }
 
-function pickLanguage(args = process.argv.slice(2), env = process.env){
-    const requested = languageFromArgv(args)
-    if(requested !== undefined){
-        const language = resolveLanguage(requested)
-        return language ? { language, unsupported: null } : { language: DEFAULT_LANGUAGE, unsupported: requested }
+// LANGUAGE in WerZatSong's own .env, read from the file and not from the
+// environment: on Linux, LANGUAGE is often set for the system's own use.
+function languageFromEnvFile(file = ENV_FILE){
+    try {
+        const value = String(require('dotenv').parse(readFileSync(file)).LANGUAGE ?? '').trim()
+        return value === '' ? undefined : value
     }
-    return { language: languageFromCode(env[LANGUAGE_ENV]) || DEFAULT_LANGUAGE, unsupported: null }
+    catch {
+        return undefined
+    }
+}
+
+// --language first, then the language of the program that started this one,
+// then LANGUAGE in .env. A --language without a value counts as left out,
+// and missing says it was there.
+function pickLanguage(args = process.argv.slice(2), env = process.env, envFile = ENV_FILE){
+    const given = languageFromArgv(args)
+    const missing = given !== undefined && given.trim() === ''
+    const requested = missing ? undefined : given
+    const fromParent = languageFromCode(env[LANGUAGE_ENV])
+    const wanted = requested !== undefined ? requested : fromParent ? undefined : languageFromEnvFile(envFile)
+    if(wanted !== undefined){
+        const language = resolveLanguage(wanted)
+        return language ? { language, unsupported: null, missing } : { language: DEFAULT_LANGUAGE, unsupported: wanted, missing }
+    }
+    return { language: fromParent || DEFAULT_LANGUAGE, unsupported: null, missing }
 }
 
 function stringsFile(language){
@@ -141,7 +172,7 @@ function fill(template, vars = {}){
         Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole)
 }
 
-const { language, unsupported } = pickLanguage()
+const { language, unsupported, missing } = pickLanguage()
 const english = loadStrings(DEFAULT_LANGUAGE)
 const strings = language === DEFAULT_LANGUAGE ? english : loadStrings(language)
 process.env[LANGUAGE_ENV] = LANGUAGES[language].code
@@ -150,9 +181,26 @@ function has(key){
     return Object.prototype.hasOwnProperty.call(strings, key) || Object.prototype.hasOwnProperty.call(english, key)
 }
 
+// A number with decimals filled into a text is written with the mark of the
+// language, decimal_separator in its file: 1.5 GB in English, 1,5 GB in
+// Italian. Versions (3.1.1, or a two-part one) are left as they are.
+const DECIMAL_NUMBER = /^-?\d+\.\d+$/
+function localNumbers(vars){
+    const mark = strings.decimal_separator ?? '.'
+    if(mark === '.')
+        return vars
+    const local = {}
+    for(const [name, value] of Object.entries(vars)){
+        const decimal = (typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value))
+            || (typeof value === 'string' && DECIMAL_NUMBER.test(value))
+        local[name] = decimal && !/version|online|current/i.test(name) ? String(value).replace('.', mark) : value
+    }
+    return local
+}
+
 function t(key, vars = {}){
     const template = strings[key] ?? english[key] ?? key
-    return fill(template, vars)
+    return fill(template, localNumbers(vars))
 }
 
 // The English text, whatever the language: for the few messages that have to
@@ -162,6 +210,7 @@ function tEnglish(key, vars = {}){
 }
 
 const supportedLanguageNames = Object.values(LANGUAGES).flatMap(({ names }) => names)
+const supportedLanguageCodes = Object.values(LANGUAGES).map(({ code }) => code)
 
 module.exports = {
     DEFAULT_LANGUAGE,
@@ -174,10 +223,13 @@ module.exports = {
     has,
     language,
     languageFromArgv,
+    languageMissing: missing,
+    languageFromEnvFile,
     loadStrings,
     pickLanguage,
     resolveLanguage,
     stringsFile,
+    supportedLanguageCodes,
     supportedLanguageNames,
     t,
     tEnglish,

@@ -3,7 +3,8 @@
     "scripts": {
         "credits:build": "node scripts/credits.js build",
         "credits:update": "node scripts/credits.js update",
-        "credits:report": "node scripts/credits.js report"
+        "credits:report": "node scripts/credits.js report",
+        "credits:file": "node scripts/credits.js file"
     },
     "dependencies": {
         "chalk": "^4.1.2",

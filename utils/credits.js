@@ -14,7 +14,11 @@
  *                                       GitHub workflow update-credits.yml
  *   cache/credits-sheet.tsv             what the sheet said at the last
  *                                       update that the above does not
- *   credits-overrides.tsv               optional, local only: wins over all
+ *   credits-overrides.tsv               optional, local only: wins over the
+ *                                       above
+ *   <package>.wzsc credit files         in the database, next to the pklz
+ *                                       of a package: win over everything
+ *                                       (utils/creditFiles.js)
  *
  * THE ONLINE SHEET
  *   A search never downloads anything. When some results have credits nobody
@@ -47,7 +51,8 @@
  *
  * The sheet comes first: who claimed a source on the sheet is shown as who
  * fingerprinted it, and names in file or folder names count only when the
- * sheet has nobody. credits-overrides.tsv wins over the sheet.
+ * sheet has nobody. credits-overrides.tsv wins over the sheet, and a
+ * package's credit file wins over everything (see resolveCredit).
  */
 
 const { createHash } = require('node:crypto')
@@ -103,7 +108,7 @@ const { creditFilesSay, scanDatabase } = require('./creditFiles')
  *
  * A first field ending in .pklz is one file. Anything else is a name as the
  * sheet writes it ("azureblast-variety-mix-vol-600:719",
- * "ChannelMix-numerophobe-90-X-5min", "yt-sunnyboy66"), which also covers the
+ * "ChannelMix-numerophobe-90-X-5min", "yt-channelname"), which also covers the
  * numbered parts of that name, so a pklz the map has never seen still gets
  * credits when the sheet lists it.
  *
@@ -1254,7 +1259,7 @@ async function prepareCredits(options){
         return creditsLookup(loadCredits(options))
     }
     catch(error){
-        warning(t('credits_no_map', { reason: error.message }))
+        warning(t('credits_no_map', { reason: error.message }), 'audfprint')
         return null
     }
 }

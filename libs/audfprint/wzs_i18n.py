@@ -1,25 +1,25 @@
 # coding=utf-8
 """
-wzs_i18n.py - LOCAL ADDITION to audfprint (not upstream).
+wzs_i18n.py: LOCAL ADDITION to audfprint, not part of upstream audfprint.
 
 The messages this library prints, in the language WerZatSong runs in.
 
 werzatsong.js passes the language down as WERZATSONG_LANGUAGE (its
 "language_code", such as en or it) and the texts come from the same files it
 uses itself, localizations/console_strings_<language>.json, under the "py_"
-keys. Every
-call also carries the original English text, so the library prints exactly
-what upstream audfprint prints when it runs on its own, without WerZatSong
-or its localizations folder.
+keys. Every call also carries the original English text, so the library
+prints exactly what upstream audfprint prints when it runs on its own,
+without WerZatSong or its localizations folder.
 
 WERZATSONG_EVENTS=1 (set by werzatsong.js for precompute and --merge) also
 makes a few results come out as a line of their own:
     WZS-EVENT {"event": "<name>", ...}
-werzatsong.js reads those instead of the wording of the human messages, which
-changes with the language. Nobody else sets the variable, so nobody else sees
+werzatsong.js reads those instead of the wording of the printed messages,
+which changes with the language. Nobody else sets the variable, so nobody else sees
 them.
 
-Re-apply this if audfprint is ever updated from upstream.
+If libs/audfprint is ever replaced with a newer upstream copy, the calls to
+this module have to be added to it again.
 """
 from __future__ import print_function
 

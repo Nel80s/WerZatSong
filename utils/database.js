@@ -147,12 +147,17 @@ function findInside(database, parts){
     return { error: matches.length > 1 ? 'ambiguous' : 'missing', matches }
 }
 
+// The "._name" files macOS leaves next to every file on drives formatted for
+// Windows: never a PKLZ or credit file, whatever their extension.
+const isAppleDouble = name => String(name).startsWith('._')
+
 /*
  * The PKLZ files in a folder and the folders in it, sorted, so every system
  * lists them in the same order. Files and folders linked into it are
  * followed, each real folder once. skipMerged: leave out "<name>__merged"
  * folders (--merge output). A folder that cannot be read (a drive's system
- * folders, no permission) is left out and listed in unreadable.
+ * folders, no permission) is left out and listed in unreadable. "._name"
+ * files (see isAppleDouble) are left out too.
  * -> { files, unreadable }
  */
 function listPklz(folder, { skipMerged = false } = {}){
@@ -180,7 +185,7 @@ function listPklz(folder, { skipMerged = false } = {}){
             }
             if(kind === 'dir' && !(skipMerged && isMerged(entry.name)))
                 walk(full)
-            else if(kind === 'file' && /\.pklz$/i.test(entry.name))
+            else if(kind === 'file' && /\.pklz$/i.test(entry.name) && !isAppleDouble(entry.name))
                 files.push(full)
         }
     }
@@ -197,4 +202,4 @@ function listPklz(folder, { skipMerged = false } = {}){
 // every system ("genres/indie-rock"), or the database folder itself.
 const shownFolder = (database, parts) => parts.length > 0 ? parts.join('/') : database
 
-module.exports = { MERGED_SUFFIX, findSearchFolder, isFolder, isMerged, listPklz, partsInside, shownFolder }
+module.exports = { MERGED_SUFFIX, findSearchFolder, isAppleDouble, isFolder, isMerged, listPklz, partsInside, shownFolder }

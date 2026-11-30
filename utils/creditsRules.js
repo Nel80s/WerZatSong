@@ -116,7 +116,7 @@ function compareNumbers(a, b){
 // spelled the way the credits show them. aliases: how the sheet and other
 // people write them. pattern: how they show up inside a file or folder name
 // (lower case, separators kept), whole words only so "sonoton" is not
-// Sonolux and "grantnelson" is not Nel.
+// Sonolux and a longer word that contains "nel" is not Nel.
 const PEOPLE = [
     { name: 'AzureBlast', aliases: ['azure', 'azureblast', 'azure blast'], pattern: /(?:^|[^a-z])azure(?:blast)?(?![a-z])|azureblast/ },
     { name: 'weezytweezy', aliases: ['weezy', 'weezytweezy'], pattern: /(?:^|[^a-z])weezy(?:tweezy)?(?![a-z])/ },
@@ -132,8 +132,8 @@ const PEOPLE = [
     { name: 'wy', aliases: ['w3y6', 'wy'], pattern: /(?:^|[^a-z0-9])(?:w3y6|wy)(?![a-z0-9])/ },
     { name: 'Connor', aliases: ['connor'], pattern: /(?:^|[^a-z])connor(?![a-z])/ },
     { name: 'polymood', aliases: ['polymood'], pattern: /polymood/ },
-    // His folder is "Murp_misc". Only "murp" as a whole word, so
-    // "michaeljonmurphy9858" or a song by Eddie Murphy is not him.
+    // Their folder is "Murp_misc". Only "murp" as a whole word counts, so a
+    // longer word that contains it, such as "murphy", does not.
     { name: 'Murphy', aliases: ['murp', 'murphy'], pattern: /(?:^|[^a-z])murp(?![a-z])/ },
     // Not in the nickname list, but they have their own folders on
     // wzs.cosine.club and in the database dumps.
@@ -404,13 +404,13 @@ function channelIdsIn(text){
 }
 
 // The channel or account name a pklz is named after, as a key:
-// "@retromeng-27.pklz", "yt-sunnyboy66-4-8min.pklz" and "dm-f1213128972.pklz"
+// "@channelname-27.pklz", "yt-channelname-4-8min.pklz" and "dm-f1213128972.pklz"
 // all give the channel's name. null when nothing is left.
 const HANDLE_PREFIXES = /^(?:@|yt[-_]|dm[-_]|mixc[-_]|mixcloud[-_]+|tiktok[-_]|tokyvideo[-_]|sc[-_])/i
 
 function handleKey(name){
     let text = String(name ?? '').normalize('NFKC').replace(ARCHIVE_EXTENSION, '').trim()
-    // "1-MatteoB.pklz", "4-cinzialaf2942.pklz": numbered in front.
+    // "1-channelname.pklz", "4-channelname42.pklz": numbered in front.
     text = text.replace(/^\d{1,3}[-_ ]+(?=\D)/, '')
     const prefixed = HANDLE_PREFIXES.test(text)
     text = text.replace(HANDLE_PREFIXES, '')
@@ -1081,8 +1081,8 @@ const sameCell = (a, b) => String(a || '').trim() === String(b || '').trim()
 
 /*
  * known: the rows the credits file has (each with its key); sheet: the rows
- * the sheet has now, or those of another credits file. -> { rows: every row, each with its key, added, edited,
- * overwritten, kept }
+ * the sheet has now, or those of another credits file.
+ * -> { rows: every row, each with its key, added, edited, overwritten, kept }
  *
  * A sheet row that is about the same thing as a known one replaces it, cell
  * by cell: a cell emptied on the sheet keeps what it said. overwritten counts

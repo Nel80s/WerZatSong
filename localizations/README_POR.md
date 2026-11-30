@@ -1,0 +1,865 @@
+<div align="center">
+
+# WerZatSong
+
+**Identificar músicas a partir de arquivos de áudio com diferentes métodos de reconhecimento.**
+
+[![Estrelas](https://img.shields.io/github/stars/Nel80s/WerZatSong?style=flat-square&logo=github&label=estrelas)](https://github.com/Nel80s/WerZatSong/stargazers)
+[![Forks](https://img.shields.io/github/forks/Nel80s/WerZatSong?style=flat-square&logo=github&label=forks)](https://github.com/Nel80s/WerZatSong/network/members)
+[![Última atualização](https://img.shields.io/github/last-commit/Nel80s/WerZatSong?style=flat-square&label=%C3%BAltima%20atualiza%C3%A7%C3%A3o)](https://github.com/Nel80s/WerZatSong/commits/main)
+[![Commits](https://img.shields.io/github/commit-activity/t/Nel80s/WerZatSong?style=flat-square&label=commits)](https://github.com/Nel80s/WerZatSong/commits/main)
+![Tamanho do código](https://img.shields.io/github/languages/code-size/Nel80s/WerZatSong?style=flat-square&label=c%C3%B3digo)
+[![Problemas em aberto](https://img.shields.io/github/issues/Nel80s/WerZatSong?style=flat-square&label=problemas%20em%20aberto)](https://github.com/Nel80s/WerZatSong/issues)
+
+![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
+![Rust](https://img.shields.io/badge/Rust-necess%C3%A1rio-000000?style=flat-square&logo=rust&logoColor=white)
+![build tools de C++](https://img.shields.io/badge/build%20tools%20de%20C%2B%2B-necess%C3%A1rio-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-necess%C3%A1rio-007808?style=flat-square&logo=ffmpeg&logoColor=white)
+![Resultados no Discord](https://img.shields.io/badge/resultados-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)
+![Idiomas](https://img.shields.io/badge/idiomas-EN%20%7C%20FR%20%7C%20IT%20%7C%20PT-555555?style=flat-square)
+
+[English](../README.md) · [Français](README_FRA.md) · [Italiano](README_ITA.md) · **Português**
+
+![O WerZatSong iniciando as quatro buscas em três músicas](../images/preview-1.jpg)
+
+![O fim da mesma execução, com o que cada busca encontrou](../images/preview-2.jpg)
+
+</div>
+
+---
+
+O WerZatSong serve para gravações cujo título e artista não são conhecidos. As gravações vão para uma pasta, um comando inicia a busca, e o WerZatSong procura cada música de até quatro maneiras. O que ele encontra é salvo em arquivos de texto no computador e também pode ser publicado em um canal do Discord.
+
+| Busca | Como busca | Precisa de |
+|---|---|---|
+| **Audfprint** | Compara as músicas com uma grande coleção de impressões digitais feitas pela comunidade, no próprio computador | O banco de dados de impressões digitais |
+| **Audiotag** | Online, no audiotag.info | Uma chave gratuita do Audiotag |
+| **MusicBrainz** | Online, no banco de dados do AcoustID e do MusicBrainz | Uma chave gratuita do AcoustID |
+| **Shazam** | Online, com o Shazam, por meio do shazamio, um cliente não oficial do Shazam | Nada a mais |
+
+É possível usar uma busca só ou várias juntas. O Audfprint funciona inteiramente no computador, enquanto as outras três enviam as gravações, ou as impressões digitais feitas a partir delas, para esses serviços online. O WerZatSong funciona no Windows, no macOS e no Linux, em inglês, francês, italiano e português.
+
+---
+
+## Sumário
+
+**Primeiros passos**
+
+- [Instalação](#instalação)
+  - [1. Instalar os programas de que o WerZatSong precisa](#1-instalar-os-programas-de-que-o-werzatsong-precisa)
+  - [2. Baixar e instalar o WerZatSong](#2-baixar-e-instalar-o-werzatsong)
+  - [3. (Opcional) Obter um webhook do Discord e as chaves de API](#3-opcional-obter-um-webhook-do-discord-e-as-chaves-de-api)
+  - [4. Primeira execução](#4-primeira-execução)
+  - [5. Adicionar o banco de dados de impressões digitais](#5-adicionar-o-banco-de-dados-de-impressões-digitais)
+
+**Usar o WerZatSong**
+
+- [Buscar músicas](#buscar-músicas)
+  - [Mover os arquivos buscados](#mover-os-arquivos-buscados)
+  - [Idiomas](#idiomas)
+  - [Rodar sem webhook ou sem uma chave de API](#rodar-sem-webhook-ou-sem-uma-chave-de-api)
+  - [Várias chaves de API](#várias-chaves-de-api)
+  - [Chaves de API para uma execução](#chaves-de-api-para-uma-execução)
+  - [Webhook, nome e imagem](#webhook-nome-e-imagem)
+  - [A busca com o Audiotag](#a-busca-com-o-audiotag)
+  - [A busca com o Shazam](#a-busca-com-o-shazam)
+- [Entender os resultados](#entender-os-resultados)
+  - [Registros de atividade](#registros-de-atividade)
+  - [Os rótulos do Audfprint](#os-rótulos-do-audfprint)
+  - [Como ler uma entrada do Audfprint](#como-ler-uma-entrada-do-audfprint)
+- [Créditos dos PKLZ](#créditos-dos-pklz)
+  - [De onde vem cada crédito](#de-onde-vem-cada-crédito)
+  - [Arquivos de créditos](#arquivos-de-créditos)
+  - [Atualizar os créditos](#atualizar-os-créditos)
+  - [Quando a planilha muda](#quando-a-planilha-muda)
+
+**Opções e configurações**
+
+- [Todas as opções](#todas-as-opções)
+  - [Escrever as opções](#escrever-as-opções)
+  - [Retomar uma busca interrompida: `--resume`](#retomar-uma-busca-interrompida---resume)
+  - [Juntar os arquivos do banco de dados: `--merge`](#juntar-os-arquivos-do-banco-de-dados---merge)
+  - [Buscas do Audfprint mais rápidas](#buscas-do-audfprint-mais-rápidas)
+- [O arquivo de configurações (.env)](#o-arquivo-de-configurações-env)
+
+**Atualizações e ajuda**
+
+- [Atualizar o WerZatSong](#atualizar-o-werzatsong)
+- [Quando algo dá errado](#quando-algo-dá-errado)
+
+**Créditos e licença**
+
+- [Créditos de desenvolvimento](#créditos-de-desenvolvimento)
+- [Licença](#licença)
+
+---
+
+## Instalação
+
+### 1. Instalar os programas de que o WerZatSong precisa
+
+O WerZatSong precisa destes programas gratuitos. O Rust e as build tools de C++ vêm primeiro: alguns pacotes do Python são compilados no computador durante a instalação, e sem esses dois o `pip install` do passo 2 para com erros.
+
+| Programa | Para que serve |
+|---|---|
+| [**Rust**](https://www.rust-lang.org/tools/install) | Compila os pacotes do Python escritos em Rust, entre eles o do Shazam, durante a instalação |
+| **Build tools de C++** | Compilam os pacotes do Python escritos em C ou C++ durante a instalação |
+| [**Node.js**](https://nodejs.org) 20 ou mais recente (a versão **LTS**) | Roda o WerZatSong |
+| [**Python**](https://www.python.org/downloads) 3.13 ou mais recente | Faz as impressões digitais e a busca com o Shazam |
+| [**FFmpeg**](https://ffmpeg.org/download.html) | Lê e encurta os arquivos de áudio |
+
+O jeito mais rápido no **Windows** é abrir o **Prompt de Comando** (apertar a tecla Windows, digitar `cmd`, apertar Enter) e digitar estes comandos um de cada vez:
+
+```
+winget install Rustlang.Rustup
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install OpenJS.NodeJS.LTS
+winget install Python.Python.3.13
+winget install Gyan.FFmpeg
+```
+
+O segundo comando instala as build tools de C++ com **"Desenvolvimento para desktop com C++"** e demora um pouco. Reiniciar o computador quando os cinco terminarem.
+
+No **macOS**, o primeiro comando instala as build tools de C++ (uma janela pede confirmação, e o segundo comando vai depois que ela terminar), e com o [Homebrew,](https://brew.sh) o segundo instala o resto:
+
+```
+xcode-select --install
+brew install rust node python@3.13 ffmpeg
+```
+
+No **Linux**, o gerenciador de pacotes da distribuição instala todos, menos o Rust:
+
+| Distribuição | Comando |
+|---|---|
+| Debian, Ubuntu, Mint | `sudo apt install build-essential python3-dev nodejs npm python3 python3-pip python3-venv ffmpeg` |
+| Fedora (o FFmpeg vem do RPM Fusion) | `sudo dnf install gcc gcc-c++ python3-devel nodejs npm python3 python3-pip ffmpeg` |
+| Arch, Manjaro | `sudo pacman -S base-devel nodejs npm python python-pip ffmpeg` |
+
+No Linux em processadores ARM, um Raspberry Pi por exemplo, a busca com o MusicBrainz também precisa do `fpcalc` do Chromaprint, já que o WerZatSong só vem com ele para processadores Intel e AMD de 64 bits: `sudo apt install libchromaprint-tools` (Debian, Ubuntu, Mint), `sudo dnf install chromaprint-tools` (Fedora) ou `sudo pacman -S chromaprint` (Arch, Manjaro).
+
+O Rust é instalado pelo [rust-lang.org](https://www.rust-lang.org/tools/install) em qualquer distribuição, com o comando mostrado lá:
+
+```
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Versões mais antigas das distribuições ainda podem trazer um Node.js anterior ao 20 ou um Python anterior ao 3.13. As versões são conferidas mais abaixo, e a seção a seguir explica como obter versões mais novas.
+
+<details>
+<summary><b>Instalando à mão</b></summary>
+
+<br>
+
+**Rust e build tools de C++.** O instalador do Rust está no [rust-lang.org.](https://www.rust-lang.org/tools/install) No Windows, as build tools de C++ são as [Build Tools para Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 ou mais recentes: marcar **"Desenvolvimento para desktop com C++"** no instalador e reiniciar o computador. No macOS, o `xcode-select --install` no Terminal as instala, e no Linux o gerenciador de pacotes, como na tabela acima.
+
+**Windows.** Baixar cada programa pelos links acima. No instalador do Python, marcar **"Add python.exe to PATH"** na primeira tela. O FFmpeg vem como um arquivo ZIP sem instalador: extraí-lo em um lugar definitivo (por exemplo `C:\ffmpeg`) e adicionar a pasta `bin` dele ao PATH:
+
+1. Apertar a tecla Windows, digitar **variáveis de ambiente** e abrir **Editar as variáveis de ambiente do sistema.**
+2. Clicar em **Variáveis de Ambiente...,** selecionar **Path** na lista de cima e clicar em **Editar...**
+3. Clicar em **Novo,** digitar o caminho da pasta `bin` (por exemplo `C:\ffmpeg\bin`) e clicar em **OK** em todas as janelas.
+
+**macOS.** Os sites do Node.js e do Python têm instaladores (arquivos `.pkg`) que os colocam no PATH sozinhos. Para o FFmpeg, baixar uma versão para macOS pelo [site do FFmpeg,](https://ffmpeg.org/download.html) extraí-la e mover o arquivo `ffmpeg` para `/usr/local/bin` (o comando `sudo mv ffmpeg /usr/local/bin/` no Terminal faz isso). Se o macOS bloqueá-lo na primeira vez por vir de um desenvolvedor não identificado, permitir em **Ajustes do Sistema** → **Privacidade e Segurança.**
+
+**Linux.** O [nvm](https://github.com/nvm-sh/nvm) instala qualquer versão do Node.js sem permissões de administrador (`nvm install --lts`), e o Python 3.13 está no [python.org](https://www.python.org/downloads) ou, no Ubuntu, no [PPA deadsnakes.](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) Para o FFmpeg, as versões estáticas indicadas no [site do FFmpeg](https://ffmpeg.org/download.html) funcionam em qualquer distribuição: extrair uma e mover o arquivo `ffmpeg` para `/usr/local/bin`.
+
+</details>
+
+Depois, abrir uma janela **nova** do terminal e digitar estes comandos um de cada vez. Cada um deve mostrar um número de versão:
+
+```
+rustc --version
+node -v
+npm -v
+python --version
+pip --version
+ffmpeg -version
+```
+
+No macOS e no Linux, o Python e o pip costumam se chamar `python3` e `pip3`: usar esses nos comandos deste guia. O WerZatSong encontra o `python3` sozinho.
+
+![As verificações das versões do Rust, do Node.js, do Python e do FFmpeg](../images/programs.png)
+
+Se algum deles responder *"não é reconhecido como um comando interno ou externo"* (Windows) ou *"command not found"* (macOS e Linux), o sistema não encontra esse programa, porque ele não está no PATH. Instalá-lo de novo e abrir uma janela nova do terminal.
+
+### 2. Baixar e instalar o WerZatSong
+
+1. Nesta página, clicar no botão verde **<> Code** → **Download ZIP,** e extraí-lo em qualquer pasta (por exemplo `C:\WerZatSong-main` no Windows ou `~/WerZatSong-main` no macOS e no Linux). *(Com o Git, `git clone https://github.com/Nel80s/WerZatSong.git` deixa a [atualização](#atualizar-o-werzatsong) mais fácil.)*
+2. Abrir um terminal nessa pasta. No Windows, abrir a pasta no Explorador de Arquivos, clicar na barra de endereço no alto, digitar `cmd` e apertar Enter. No macOS e no Linux, digitar no Terminal `cd` seguido do caminho da pasta. Todos os comandos daqui em diante são digitados ali.
+3. Digitar estes comandos um de cada vez:
+
+   ```
+   npm install
+   pip install -r requirements.txt
+   ```
+
+<details>
+<summary><b>Algum dos comandos <code>pip install</code> deu erro?</b></summary>
+
+<br>
+
+Geralmente é um destes casos:
+
+**Um erro que menciona Rust.** Falta o Rust do [passo 1](#1-instalar-os-programas-de-que-o-werzatsong-precisa), ou a janela do terminal foi aberta antes de ele ser instalado. Instalar o Rust como mostrado lá, conferir com `rustc --version` em uma janela nova do terminal e rodar os comandos `pip install` de novo.
+
+![O erro quando falta o Rust](../images/rust-error.png)
+
+**Um erro que menciona um compilador C ou C++, de Microsoft Visual C++ ou de build tools.** Faltam as build tools de C++ do [passo 1](#1-instalar-os-programas-de-que-o-werzatsong-precisa). Instalar as build tools como mostrado lá, reiniciar o computador no Windows e rodar os comandos `pip install` de novo.
+
+![O erro quando faltam as build tools de C++](../images/shazam-error.png)
+
+**Um erro que menciona o isal.** O isal só serve para carregar mais rápido os arquivos do banco de dados no Audfprint, e o WerZatSong funciona sem ele: colocar um `#` antes de `isal` no `requirements.txt` e rodar `pip install -r requirements.txt` de novo.
+
+**Um erro que menciona "externally-managed-environment"** (macOS com o Python do Homebrew, Linux recentes). Ali o Python não instala pacotes para o sistema inteiro, então eles vão para um ambiente virtual dentro da pasta do WerZatSong:
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+Depois da [primeira execução,](#4-primeira-execução) escrever o caminho completo de `.venv/bin/python` como `PYTHON_COMMAND` no [arquivo de configurações](#o-arquivo-de-configurações-env) (por exemplo `/Users/nome/WerZatSong-main/.venv/bin/python`), para que o WerZatSong o use.
+
+</details>
+
+### 3. (Opcional) Obter um webhook do Discord e as chaves de API
+
+Este passo pode ser pulado: o Audfprint e o Shazam buscam sem nenhuma chave de API, e sem um webhook nada é publicado no Discord, enquanto os resultados continuam sendo salvos na pasta `logs` (ver [Rodar sem webhook ou sem uma chave de API](#rodar-sem-webhook-ou-sem-uma-chave-de-api)).
+
+**Um webhook do Discord** é um endereço privado que permite ao WerZatSong publicar em um canal de um servidor:
+
+1. No Discord, criar um servidor se ainda não houver um (o **+** no fim da lista de servidores).
+2. Ao lado de um canal de texto, clicar no ícone de engrenagem (**Editar canal**) → **Integrações** → **Webhooks** → **Novo webhook.**
+3. Clicar no novo webhook e depois em **Copiar URL do webhook.**
+
+**Uma chave do Audiotag** (só para a busca com o Audiotag): criar uma conta gratuita no [audiotag.info,](https://audiotag.info) abrir a [seção do usuário](https://user.audiotag.info) → **API keys** → **Create new API key** e copiar a chave.
+
+[A busca com o Audiotag](#a-busca-com-o-audiotag) explica como o Audiotag desconta da conta os segundos que recebe, quanto de cada música é enviado e como as buscas são espaçadas.
+
+**Uma chave do AcoustID** (só para a busca com o MusicBrainz): criar uma conta gratuita no [acoustid.org,](https://acoustid.org) abrir [My Applications](https://acoustid.org/my-applications) → **Register a new application,** preencher os campos com qualquer coisa, clicar em **Register** e copiar a **API key.**
+
+### 4. Primeira execução
+
+A primeira busca prepara o WerZatSong. Digitar **um** destes comandos, conforme as chaves obtidas no [passo 3](#3-opcional-obter-um-webhook-do-discord-e-as-chaves-de-api):
+
+| Chaves obtidas no passo 3 | Comando | O WerZatSong pede |
+|---|---|---|
+| As duas | `node werzatsong.js --audfprint --audiotag --musicbrainz --shazam` | a URL do webhook, a chave do Audiotag e a chave do AcoustID |
+| Só a chave do Audiotag | `node werzatsong.js --audfprint --audiotag --shazam` | a URL do webhook e a chave do Audiotag |
+| Só a chave do AcoustID | `node werzatsong.js --audfprint --musicbrainz --shazam` | a URL do webhook e a chave do AcoustID |
+| Nenhuma | `node werzatsong.js --audfprint --shazam` | a URL do webhook |
+
+**Para usar o WerZatSong também sem o webhook do Discord, acrescentar `--no-discord` ao comando escolhido: a URL do webhook não é pedida, e os resultados são salvos só na pasta `logs`.**
+
+O WerZatSong cria as pastas de que precisa (`input`, `database`, `logs` e algumas pastas de trabalho) e o [arquivo de configurações](#o-arquivo-de-configurações-env) dele, e depois pede aquilo de que o comando precisa. No Prompt de Comando, o botão direito do mouse cola, no Terminal do macOS é **Cmd+V** e na maioria dos terminais Linux é **Ctrl+Shift+V**. Se algo colado não estiver certo, o WerZatSong avisa e pede de novo, e também indica a opção para seguir sem aquilo. O webhook só é salvo depois que uma mensagem de boas-vindas é publicada com ele, e a chave do Audiotag só depois que o Audiotag a aceita. Então o WerZatSong para, porque ainda não há nada para buscar: as pastas `database` e `input` ainda estão vazias.
+
+![A primeira execução, pedindo o webhook e as chaves](../images/setup.png)
+
+`node werzatsong.js --check` verifica a configuração a qualquer momento sem buscar: o Node.js, o Python e os pacotes dele, o FFmpeg, o banco de dados, o webhook e as chaves no `.env` e o arquivo de créditos. Ele não muda nada, nem o `.env`, e no final diz se tudo o que uma busca precisa está pronto.
+
+![O --check apontando dois problemas](../images/check.jpg)
+
+### 5. Adicionar o banco de dados de impressões digitais
+
+Só é necessário para a busca com o Audfprint. Baixar as pastas do banco de dados no [wzs.cosine.club](https://wzs.cosine.club) e colocá-las, do jeito que estão, na pasta `database` (os arquivos dentro delas terminam em `.pklz`). O banco de dados completo ocupa centenas de gigabytes e é lido por inteiro a cada busca com o Audfprint, então fica bem mais rápido em um SSD do que em um disco externo ou mais antigo. Não é preciso baixar tudo de uma vez: para muitas buscas, alguns arquivos PKLZ das fontes certas (o mesmo gênero, os mesmos anos) funcionam igualmente bem. O nome de um arquivo PKLZ costuma dizer o que ele contém, e `--folder` busca em uma só pasta do banco de dados. Os arquivos `._` que o macOS deixa ao lado de cada arquivo em unidades formatadas para Windows são ignorados.
+
+Para guardar o banco de dados em outro lugar, como outro disco, escrever essa pasta como `DATABASE_FOLDER` em `.env` (por exemplo `DATABASE_FOLDER=D:\pklz`, `DATABASE_FOLDER=/Volumes/Drive/pklz` ou `DATABASE_FOLDER=~/pklz`). Um `DATABASE_FOLDER` escrito em `utils/consts.js` continua valendo enquanto o `.env` não tiver um.
+
+![As pastas do banco de dados dentro da pasta database](../images/database.png)
+
+![O --folders listando as pastas do banco de dados aceitas por --folder](../images/folders.jpg)
+
+---
+
+## Buscar músicas
+
+1. **Colocar as músicas na pasta `input`:** até **30 arquivos de áudio** por busca, em MP3, FLAC, WAV, M4A, AAC, OGG, Opus, WMA ou AIFF. O Audfprint também aceita os arquivos de impressões digitais do próprio audfprint: os arquivos `.afpt` como estão, e os arquivos de picos `.afpk`, que antes são transformados em `.afpt`. Só o Audfprint os busca, junto com as músicas e dentro dos mesmos 30 arquivos. Arquivos com menos de 5 segundos podem não ser buscados direito, e nomes de arquivo simples, sem símbolos raros, funcionam melhor. `--input <pasta>` busca as músicas de outra pasta em vez disso, e `INPUT_FOLDER` no `.env` muda a pasta de toda busca sem essa opção.
+
+2. **Iniciar a busca** com as buscas desejadas, por exemplo as quatro:
+
+   ```
+   node werzatsong.js --audfprint --audiotag --musicbrainz --shazam
+   ```
+
+3. **Esperar o "Execução concluída!"** Fechar a janela interrompe a busca. As buscas online publicam assim que encontram algo, enquanto o Audfprint demora mais e publica no final. Cada mensagem sobre uma busca traz o nome dela depois do tipo de mensagem, como `[INFO] [SHAZAM]:`, o que distingue as buscas que rodam ao mesmo tempo. As mensagens sobre o Discord que não se referem a uma só busca, como as das configurações do webhook, trazem `[DISCORD]` nesse lugar.
+
+4. **Esvaziar a pasta `input`** antes do próximo lote: o WerZatSong deixa os arquivos lá, e a próxima busca os buscaria de novo. O `--move-searched` faz isso no fim da busca (ver [Mover os arquivos buscados](#mover-os-arquivos-buscados)).
+
+Os arquivos que não são MP3 são convertidos antes: o FFmpeg faz uma cópia MP3 de cada um a 320 kbps, e os originais continuam como estão. Os resultados e as mensagens do Discord usam o nome da cópia (`musica.mp3` para `musica.flac`). O Audiotag e o Shazam leem o próprio original, exceto com `--trim`.
+
+> [!NOTE]
+> No Windows, clicar dentro da janela do Prompt de Comando enquanto o WerZatSong trabalha o deixa em pausa enquanto houver texto selecionado: se ele parecer travado, apertar **Esc.** Selecionar texto nos terminais do macOS e do Linux não o pausa.
+
+### Mover os arquivos buscados
+
+O `--move-searched` move os arquivos de uma busca quando ela termina por completo, mesmo quando as buscas que os arquivos esperam terminam antes, para que a pasta `input` fique pronta para o próximo lote. Um arquivo é movido quando tem uma resposta, uma correspondência ou nenhuma correspondência, de cada busca escolhida com estas palavras:
+
+| Palavras | Os arquivos esperam |
+|---|---|
+| nenhuma (o padrão) | o Audfprint, ou cada busca do comando quando o Audfprint não está entre elas |
+| `all` | cada busca do comando, mesmo com outras palavras |
+| `with-audfprint`, `with-audiotag`, `with-musicbrainz`, `with-shazam` | cada busca indicada, uma ou mais |
+
+As palavras vão antes da pasta, depois dela ou dos dois lados, e maiúsculas e minúsculas não importam nelas:
+
+```
+node werzatsong.js --audfprint --shazam --move-searched with-shazam "D:/Lostwave/buscados"
+node werzatsong.js --audfprint --audiotag --shazam --move-searched "D:/Lostwave/buscados" with-audiotag with-shazam
+```
+
+- Sem uma pasta, os arquivos vão para uma pasta nova dentro de `searched`, na pasta de entrada, com o mesmo nome da pasta de resultados da busca em `logs`. Uma pasta relativa parte da pasta em que o comando é digitado, e o nome da pasta é usado como está escrito, com as maiúsculas. Uma busca lê só os arquivos que estão diretamente na pasta de entrada, não as pastas dentro dela, então a próxima deixa de fora os arquivos movidos para `searched`.
+- Um arquivo fica na pasta de entrada quando uma busca que ele espera termina com um erro nele, ou para antes de chegar a ele, e o fim da busca lista os arquivos que ficam. Para o Audfprint, a resposta é o fim da busca dele: um arquivo do banco de dados que falha não segura os arquivos.
+- `all`, e nenhuma palavra, esperam só as buscas que rodam: uma deixada de fora no começo, como o Audiotag sem chave, não é esperada. Uma busca indicada com uma palavra `with-` é esperada mesmo assim. Uma palavra `with-` de uma busca que não está no comando recebe um aviso e é ignorada.
+- Um arquivo de impressões digitais ou de picos do Audfprint (`.afpt` ou `.afpk`), que só o Audfprint busca, é movido quando os arquivos esperam o Audfprint, e fica nos outros casos. Um arquivo que o FFmpeg não conseguiu converter também fica.
+- Uma pasta com o nome de uma palavra é escrita `./with-shazam` (`.\with-shazam` no Windows), ou com a palavra digitada duas vezes: `--move-searched with-shazam with-shazam` move os arquivos que o Shazam respondeu para uma pasta chamada `with-shazam`. Uma palavra `with-` no meio do nome da pasta faz parte do nome, e uma palavra com um caractere de diferença, como `with-shazm`, `with_shazam` ou `withshazam`, é tomada como parte da pasta: as duas recebem um aviso.
+- Antes da busca, o terminal diz quais buscas os arquivos esperam e para onde eles vão. Um arquivo que já esteja lá nunca é substituído: o que foi movido recebe um número, como `musica (2).flac`. Uma pasta que não pode ser criada ou que não aceita gravação para a execução antes de a busca começar.
+- Uma busca que para, por um travamento ou por Ctrl+C, não move nada. O [`--resume`](#retomar-uma-busca-interrompida---resume) move os arquivos no fim dele.
+
+### Idiomas
+
+Tudo o que o WerZatSong mostra e escreve pode estar em inglês, francês, italiano ou português (brasileiro). Adicionar `--language` (ou `-l`) com uma destas opções:
+
+| Idioma | `--language` |
+|---|---|
+| Inglês (o padrão) | `English` ou `en` |
+| Francês | `Français`, `French` ou `fr` |
+| Italiano | `Italiano`, `Italian` ou `it` |
+| Português | `Português`, `Portuguese` ou `pt` |
+
+Maiúsculas e acentos não importam, então `--language portugues` também funciona:
+
+```
+node werzatsong.js --audfprint --language Português
+```
+
+As mensagens do terminal, o `--help`, as perguntas da configuração, os arquivos de resultados e as mensagens do Discord ficam todos nesse idioma. Para um idioma que o WerZatSong não tem, aparece um aviso em inglês e a busca continua em inglês. Um `--language` sem nada depois também gera um aviso, e não muda nada.
+
+Para usar um idioma sempre, escrever no [arquivo de configurações](#o-arquivo-de-configurações-env) `LANGUAGE=Português` ou `LANGUAGE=pt`. O `--language` continua decidindo na busca em que aparece.
+
+Para traduzir o WerZatSong para outro idioma, ou para melhorar uma tradução, ver o [**TRANSLATION_GUIDE.md.**](../TRANSLATION_GUIDE.md) Um arquivo de tradução novo funciona assim que é colocado na pasta `localizations`.
+
+### Rodar sem webhook ou sem uma chave de API
+
+O WerZatSong pede o webhook do Discord em toda execução sem webhook no `.env` e sem `--webhook-link`, e uma chave de API só quando a busca dela está no comando, sem chave no `.env` e sem `--audiotag-key` ou `--musicbrainz-key`. Duas opções mudam isso:
+
+- **`--no-discord`** não publica nada no Discord nessa execução, mesmo quando o `.env` tem um webhook, e não pede um. Os resultados continuam sendo salvos em `logs`. `--no-discord keep-match` mantém só as mensagens de "correspondência encontrada" e `--no-discord keep-nomatch` só as de "nenhuma correspondência encontrada": aí o webhook é necessário, e o aviso sobre os arquivos do banco de dados que não puderam ser buscados é enviado mesmo assim. `--no-discord all` é o mesmo que `--no-discord` sozinho.
+
+- **`--no-prompt`** nunca para para perguntar nada, para execuções que ninguém está acompanhando, como scripts ou execuções agendadas. O WerZatSong usa o que estiver no `.env`, e o webhook ou as chaves de `--webhook-link`, `--audiotag-key` e `--musicbrainz-key` quando o comando os tem: sem webhook, nada é publicado no Discord e ele avisa disso ao iniciar. Sem a chave do Audiotag ou do AcoustID, essa busca não roda e ele avisa, enquanto as outras rodam normalmente. Se não sobrar nenhuma das buscas escolhidas, ele para.
+
+Por exemplo, com um `.env` vazio, isto roda o Audfprint e o Shazam, pula o MusicBrainz e o Audiotag e não publica nada no Discord:
+
+```
+node werzatsong.js --audfprint --musicbrainz --audiotag --shazam --no-prompt
+```
+
+Para adicionar o webhook ou uma chave mais tarde, rodar o WerZatSong uma vez sem essas opções e colar quando for pedido, ou escrever direto no [`.env`](#o-arquivo-de-configurações-env).
+
+### Várias chaves de API
+
+O `AUDIOTAG_KEY` e o `ACOUSTID_KEY` no `.env` aceitam cada um uma chave ou várias, separadas por vírgulas: `ACOUSTID_KEY=chave1,chave2,chave3`. Quando o WerZatSong pede uma chave, várias podem ser coladas do mesmo jeito. Cada busca usa uma chave por vez, começando pela primeira, e fica com ela enquanto funciona.
+
+<details>
+<summary><b>Como as chaves são usadas</b></summary>
+
+<br>
+
+- Quando uma chave falha, porque o servidor falhou, está ocupado ou não responde a tempo, a busca daquela música continua com a chave seguinte. Quando todas as chaves falham uma depois da outra na mesma música, a busca passa para a música seguinte, começando de novo pela primeira chave.
+- Uma chave que o Audiotag ou o AcoustID não aceita fica de fora pelo resto da execução, como a chave de uma conta do Audiotag sem crédito. Quando não sobra nenhuma chave, essa busca para e as outras continuam.
+- Um erro sobre a própria música não é tentado com outra chave: um arquivo que o Audiotag não consegue ler ou acha curto demais, ou uma busca no AcoustID recusada pelo que pedia, como uma impressão digital que ele não consegue ler.
+- Com uma só chave, uma busca no AcoustID que não recebe resposta, ou que o AcoustID recusa porque o servidor dele falhou, está indisponível ou recebeu pedidos demais, é enviada de novo até duas vezes, com 3 segundos de intervalo.
+- Um valor que não é uma chave recebe um aviso e fica de fora. As mensagens mostram só os últimos 4 caracteres de cada chave.
+
+</details>
+
+### Chaves de API para uma execução
+
+`--audiotag-key` e `--musicbrainz-key` acrescentam chaves só para uma execução, como o `--webhook-link` faz com o webhook. Elas não são salvas, e vêm primeiro: a busca começa com elas e continua com as chaves do `.env` quando elas falham. Com elas, o WerZatSong não pede uma chave, mesmo quando o `.env` não tem nenhuma:
+
+```
+node werzatsong.js --audiotag --musicbrainz --audiotag-key 0123456789abcdef0123456789abcdef --musicbrainz-key "AbCdE12345, FgHiJ67890"
+```
+
+- Cada opção aceita uma chave ou várias, separadas por vírgulas, com ou sem aspas, verificadas e usadas como descrito em [Várias chaves de API](#várias-chaves-de-api).
+- Uma opção sem nenhuma chave depois dela, ou sem nenhuma chave no valor, recebe um aviso e é ignorada: a busca usa as chaves do `.env`, como sem a opção.
+- Uma opção cuja busca não está no comando, como `--audiotag-key` sem `--audiotag`, recebe um aviso e é ignorada.
+
+### Webhook, nome e imagem
+
+As mensagens do Discord são publicadas no webhook do `.env`, com o nome WerZatSong e a imagem dele. Cada um dos três pode ser mudado no [arquivo de configurações,](#o-arquivo-de-configurações-env) ou só para uma execução com uma opção, que fica no lugar da configuração:
+
+| O que muda | Configuração no `.env` | Opção para uma execução |
+|---|---|---|
+| O webhook em que as mensagens são publicadas | `WEBHOOK_URL` | `--webhook-link` |
+| O nome com que são publicadas, de 1 a 80 caracteres | `WEBHOOK_NAME` | `--webhook-name` |
+| A imagem ao lado delas, como link para uma imagem nos servidores do Discord | `WEBHOOK_AVATAR` | `--webhook-avatar` |
+
+Um `WEBHOOK_NAME` ou `WEBHOOK_AVATAR` vazio indica o nome ou a imagem do WerZatSong. O link depois de `--webhook-link` não é salvo, e com ele o WerZatSong não pede um webhook, mesmo quando o `.env` não tem um. Um nome com espaços pode ser escrito com ou sem aspas:
+
+```
+node werzatsong.js --audfprint --webhook-link "https://discord.com/api/webhooks/..." --webhook-name "Night Shift"
+```
+
+**Como conseguir o link de uma imagem**
+
+O Discord só mostra uma imagem cujo link começa com `https://cdn.discordapp.com/icons/`, `https://cdn.discordapp.com/app-icons/` ou `https://cdn.discordapp.com/avatars/`, os links dos ícones de servidores, dos ícones de aplicativos e das fotos de perfil, e que está no formato `.webp`. O WerZatSong tira a parte a partir de um `?` ou `#`, como um tamanho, muda `.png`, `.jpg` ou `.jpeg` no final para `.webp`, e depois só aceita o link quando ele termina em `.webp`. Para conseguir um para qualquer imagem:
+
+1. Em [discord.com/developers/applications,](https://discord.com/developers/applications) criar um aplicativo com **New Application** e enviar a imagem como o **App Icon** dele.
+2. Clicar com o botão direito no ícone nessa página e copiar o endereço da imagem (**Copiar endereço da imagem** ou uma opção parecida, dependendo do navegador).
+
+<details>
+<summary><b>Quando algo não pode ser usado</b></summary>
+
+<br>
+
+- Um `--webhook-link` sem o link de um webhook do Discord depois dele recebe um aviso ao iniciar, e nada é publicado, como com `--no-discord`: o webhook do `.env` não é usado no lugar dele, então nenhuma mensagem vai para outro canal. O mesmo vale para um `WEBHOOK_URL` no `.env` que não é o link de um webhook do Discord quando o comando não tem `--webhook-link`. Um `WEBHOOK_URL` vazio ou ainda `<your_webhook>`, como no arquivo de configurações que o WerZatSong cria, é pedido como sempre.
+- Um nome sem caracteres ou com mais de 80, um link de imagem que não segue a regra acima, e um que não leva a nenhuma imagem nos servidores do Discord, recebem um aviso ao iniciar, e é usado o próximo na ordem: o do `.env`, depois o do WerZatSong. Um link de imagem que não pode ser verificado, sem resposta desses servidores, recebe um aviso e é usado mesmo assim. O `--check` aponta os do `.env` quando o `.env` tem um webhook.
+- Um nome ou uma imagem que o Discord não aceita recebe um aviso com o motivo dado pelo Discord, e a mensagem é enviada de novo com o nome ou a imagem do WerZatSong, que ficam pelo resto da execução.
+- Com `--no-discord` sozinho, nada é publicado, então essas três opções recebem um aviso e são ignoradas, incluindo um `--webhook-link` que não poderia ser usado. O mesmo vale para `--webhook-name` e `--webhook-avatar` com `--no-prompt` e nenhum webhook, ou com um link de webhook que não pode ser usado. Com `--no-discord keep-match` ou `keep-nomatch`, elas funcionam normalmente.
+
+</details>
+
+### A busca com o Audiotag
+
+O Audiotag desconta da conta os segundos de áudio que recebe. Antes da primeira música, o terminal mostra os créditos e os segundos grátis que restam em cada conta, e para cerca de quantas músicas os segundos grátis bastam.
+
+**O que é enviado de cada música**
+
+| O que faz | Padrão | Configuração no `.env` |
+|---|---|---|
+| Quantos segundos de cada música, desde o começo, vão para o Audiotag | 180 | `AUDIOTAG_SECONDS` (de 15 a 180) |
+| Uma música mais curta que esse número de segundos é repetida até durar isso, já que o Audiotag recusa áudio curto demais | 15 | `AUDIOTAG_MIN_SECONDS` (de 5 a 60) |
+
+Menos segundos fazem os segundos grátis da conta durarem para mais músicas, mas dão ao Audiotag menos da música para reconhecer. O Audiotag aceita arquivos de até 2 MB: um MP3 menor é enviado como está. Um MP3 maior, ou uma música em outro formato, é enviado como uma cópia em 8 kHz mono em FLAC, que comprime sem perda: 8 kHz mono é o formato com que o motor do Audiotag trabalha. A cópia tem todos os segundos que couberem.
+
+**Esperas entre uma música e outra**
+
+Para que o servidor do Audiotag não seja consultado com frequência demais de um só computador, o WerZatSong espaça as buscas:
+
+| O que faz | Padrão | Configurações no `.env` |
+|---|---|---|
+| Antes de cada música depois da primeira, espera um número aleatório de segundos entre estes dois | 10 e 30 | `AUDIOTAG_COOLDOWN_MIN`, `AUDIOTAG_COOLDOWN_MAX` (de 0 a 300; as duas em 0 para não esperar) |
+| Cada vez que esse número de músicas foi buscado com a mesma chave, faz uma pausa desse número de segundos | 100 músicas, 300 segundos | `AUDIOTAG_PAUSE_AFTER` (de 0 a 1000; 0 para nenhuma pausa), `AUDIOTAG_PAUSE_SECONDS` (de 60 a 3600) |
+
+As músicas são contadas de uma busca para outra, em `logs/_audiotag_usage.json`, onde cada chave é guardada só como hash.
+
+**Mudar as configurações**
+
+Cada configuração vai no [arquivo de configurações](#o-arquivo-de-configurações-env), por exemplo `AUDIOTAG_SECONDS=60`. Para uma só execução, cada uma também tem uma opção com o mesmo nome em minúsculas e com hifens, que fica no lugar da configuração: `--audiotag-seconds 60` (ver [Todas as opções](#todas-as-opções)). Um valor que não pode ser usado, como um fora do intervalo, é apontado quando seria usado, e o seguinte fica no lugar dele: o valor do `.env`, depois o padrão.
+
+**Erros**
+
+As chaves que falham, ou que o Audiotag não aceita, são tratadas como descrito em [Várias chaves de API](#várias-chaves-de-api). Uma música recebe um aviso, e a busca passa para a seguinte, quando o Audiotag não consegue ler o arquivo dela ou, com uma só chave, quando o servidor está ocupado ou o resultado não chega a tempo. Uma música que termina com um erro não recebe a mensagem "nenhuma correspondência encontrada" no Discord.
+
+### A busca com o Shazam
+
+O Shazam pode responder a uma única parte de uma música com uma correspondência confiante para a música errada, então o WerZatSong envia até 5 partes de 12 segundos espalhadas pela música, do meio para as pontas. Uma música conta como encontrada quando duas partes dão a mesma música em pontos que batem, ou, para uma música curta demais para duas partes, quando a única parte dela dá. Uma música encontrada por uma só parte vai para o arquivo de resultados, mas não é publicada. Quando nenhuma das 3 primeiras partes encontra algo, a música é tomada como uma que o Shazam não conhece.
+
+<details>
+<summary><b>Quando o Shazam limita as buscas ou não responde</b></summary>
+
+<br>
+
+Quando o Shazam limita as buscas do computador (HTTP 429), ou não responde em 30 segundos, o WerZatSong espera e pergunta de novo pela mesma parte, depois de pausas de 60, 120 e 300 segundos, e avisa antes de cada pausa. Depois do primeiro limite, as partes vão para o Shazam com 20 segundos de intervalo pelo resto da execução, 10 segundos a mais depois de cada novo limite, até 60. Se ainda falhar depois da última, a música fica sem resultado e a busca com o Shazam para pelo resto da execução, enquanto as outras buscas continuam.
+
+</details>
+
+---
+
+## Entender os resultados
+
+Para cada música, cada busca publica uma mensagem no Discord: o que encontrou, ou "nenhuma correspondência encontrada". Os resultados publicados no Discord são os mais confiáveis, os que têm menos chance de ser falsos positivos.
+
+Cada busca também ganha uma pasta própria dentro de `logs`, com o nome da data e da hora em que começou (por exemplo `logs/2026-11-25_14-03-51`), e o terminal mostra onde ela está no final. Cada busca que encontra algo escreve ali um arquivo de texto por música, falsos positivos incluídos:
+
+| Arquivo | O que contém |
+|---|---|
+| `<nome do arquivo>.musicbrainz.txt` | Uma linha por correspondência, com a pontuação e o link da faixa no AcoustID |
+| `<nome do arquivo>.audiotag.txt` | A correspondência do jeito que o Audiotag manda |
+| `<nome do arquivo>.shazam.txt` | A música que o Shazam encontrou |
+| `<nome do arquivo>.audfprint.txt` | Todos os candidatos, primeiro os que têm mais hashes alinhados, abaixo de uma legenda que explica cada coluna |
+
+![Entradas de um arquivo de resultados do Audfprint](../images/results.jpg)
+
+### Registros de atividade
+
+As buscas com o MusicBrainz, o Audiotag e o Shazam também escrevem dois registros cada uma na mesma pasta, encontrando algo ou não: um registro de atividade com uma linha por música, e um registro de depuração com cada resposta do serviço do jeito que chegou. As chaves de API só aparecem neles pelos 4 últimos caracteres.
+
+| Busca | Registro de atividade (uma linha por música) | Registro de depuração (cada resposta do jeito que chegou) |
+|---|---|---|
+| MusicBrainz | `_musicbrainz_activity.jsonl`, com as correspondências, as faixas com pontuação abaixo de 60% e quantas buscas no AcoustID ficaram sem resposta | `_musicbrainz_debug.jsonl` |
+| Audiotag | `_audiotag_activity.jsonl`, com o que o Audiotag respondeu, a correspondência ou o erro, quantos segundos ele recebeu, e o formato e o tamanho do arquivo enviado | `_audiotag_debug.jsonl` |
+| Shazam | `_shazam_activity.jsonl`, com o que cada parte testada da música obteve | `_shazam_debug.jsonl` |
+
+### Os rótulos do Audfprint
+
+| Rótulo | Significado | Publicado no Discord |
+|---|---|---|
+| **MUITO FORTE** | Quase certamente a mesma gravação | Sim |
+| **FORTE** | Muito provavelmente a mesma gravação | Sim |
+| **PROVÁVEL** | Provável, mas vale ouvir | Sim |
+| **BORDERLINE** | Vale conferir à mão | Não, só no arquivo de resultados |
+| **NÃO ENCONTRADA** | Abaixo de todos os limites, listada para ficar completa | Não, só no arquivo de resultados |
+
+### Como ler uma entrada do Audfprint
+
+Cada entrada de um arquivo do Audfprint ocupa três linhas:
+
+```
+[MUITO FORTE] 59 alinhados / 61 brutos (96.72%) | x1 | #0 | example-pack-vol-12.pklz | offset 31.27s
+Some Song.mp3 (files/@channel/Some Song.mp3)
+Créditos: impressões digitais feitas por Pessoa #1 (planilha) | sugerido por Pessoa #2 (planilha)
+```
+
+A primeira linha descreve a correspondência:
+
+| Campo | Significado |
+|---|---|
+| **RÓTULO** | O quanto a correspondência é provável (ver a tabela acima). |
+| **alinhados** | Os hashes correspondentes que se alinham no tempo. É a evidência principal: mais de 5 ou 6 geralmente indicam uma correspondência de verdade. |
+| **brutos** | Todos os hashes que o arquivo buscado e a correspondência têm em comum, alinhados ou não. |
+| **cons%** | Alinhados dividido por brutos. Arquivos sem relação ficam abaixo de mais ou menos 1%, então até alguns pontos percentuais já querem dizer algo. |
+| **hits** | Quantas vezes os dois arquivos se mostraram alinhados. |
+| **rank** | A posição da correspondência na primeira classificação do Audfprint. É uma informação útil, não uma medida de confiança. |
+| **pklz de origem** | O arquivo PKLZ de onde veio a correspondência. |
+| **offset** | Onde o arquivo buscado se alinha com a correspondência, em segundos. Um valor negativo quer dizer que o arquivo buscado começa antes. |
+
+A segunda linha é a música encontrada, com o caminho que ela tinha quando as impressões digitais foram feitas, e a terceira linha traz os [créditos.](#créditos-dos-pklz) Em todos os idiomas, a legenda e as palavras de cada entrada são traduzidas, mas os campos e a ordem deles continuam os mesmos.
+
+---
+
+## Créditos dos PKLZ
+
+Os arquivos PKLZ são feitos por pessoas da comunidade, e isso dá muito trabalho. Encontrar boas fontes para sugerir também não é simples. A terceira linha de cada entrada do Audfprint traz os créditos:
+
+- **impressões digitais feitas por** → quem fez o arquivo PKLZ: quem reservou a fonte na [planilha Lostwave Fingerprints.](https://docs.google.com/spreadsheets/d/1JtbAJhd78Ji18LMKVmKrRbGEq_Q1zB7SrnIbCXrihxc/edit?usp=sharing) Quando uma linha cita várias pessoas que fizeram cada uma os próprios arquivos, cada arquivo recebe só quem o fez. Quando a planilha não diz, o nome do arquivo ou da pasta dele pode dizer.
+
+- **impressões digitais talvez feitas por** → só um palpite, usado quando não se sabe nada com certeza.
+
+- **sugerido por** → quem sugeriu a fonte, quando a planilha diz com certeza.
+
+- **nenhum crédito conhecido para este pklz** → nada diz quem fez o arquivo nem quem sugeriu a fonte dele.
+
+O que não se sabe fica de fora, então `Créditos: impressões digitais feitas por Pessoa #1 (planilha)` quer dizer que não se sabe com certeza quem sugeriu essa fonte. Os arquivos de resultados também trazem o link da planilha, para que qualquer crédito possa ser conferido lá.
+
+### De onde vem cada crédito
+
+Cada parte da linha termina com a origem dela. A planilha Lostwave Fingerprints é a fonte principal, usada junto com palpites experimentais a partir das outras. O `credits-overrides.tsv` vem antes da planilha, e o arquivo de créditos de um pacote vem antes de todas.
+
+| Final | De onde vem |
+|---|---|
+| `(arquivo de créditos)` | O arquivo de créditos que veio com o pacote |
+| `(credits-overrides.tsv)` | O arquivo `credits-overrides.tsv` deste computador |
+| `(planilha)` | A planilha Lostwave Fingerprints |
+| `(wzs.cosine.club)` | A pasta de uma pessoa no wzs.cosine.club |
+| `(lista embutida)` | As listas de arquivos PKLZ que vêm com o WerZatSong |
+| `(nome do arquivo)` | O nome do arquivo PKLZ |
+| `(pasta do banco de dados)` | A pasta em que o arquivo PKLZ está, dentro de `database` |
+| `(caminho da música)` | O caminho que a música encontrada tinha quando as impressões digitais foram feitas |
+
+### Arquivos de créditos
+
+Um pacote de arquivos PKLZ pode vir com um arquivo de créditos, um pequeno arquivo `.wzsc` ao lado dos arquivos PKLZ que diz quem fez as impressões digitais e quem sugeriu a fonte deles, para o pacote inteiro ou para arquivos específicos. O WerZatSong lê todos os arquivos de créditos da pasta `database`.
+
+Os nomes do pacote valem para todos os arquivos PKLZ da pasta do arquivo de créditos e das pastas dentro dela, e cada arquivo listado também é encontrado pela soma de verificação em qualquer lugar da pasta `database`, então renomear um arquivo ou mover o arquivo de créditos para outro lugar não muda nada. O que um arquivo de créditos não diz, como quem sugeriu uma fonte, continua vindo da planilha quando ela diz com certeza. Um arquivo de créditos que não pode ser lido é ignorado com um aviso. Quando um arquivo PKLZ é coberto por arquivos de créditos em vários níveis da pasta `database`, o mais próximo do arquivo vem primeiro.
+
+Para criar o arquivo de créditos de um pacote, digitar `npm run credits:file -- <pasta> --fingerprinted-by <nome>`, e adicionar `--suggested-by <nome>` para quem sugeriu a fonte. Um dos dois basta, e os dois podem ser repetidos para várias pessoas. O comando lista todos os arquivos PKLZ da pasta e das pastas dentro dela, com o tamanho e a soma de verificação de cada um, e salva o arquivo de créditos como `<nome da pasta>.wzsc` nessa pasta. O `--output` salva em outro lugar: em uma pasta, ou como arquivo, que ganha `.wzsc` no final quando o nome não termina assim. Um arquivo de créditos salvo fora da pasta do pacote grava os nomes em cada arquivo PKLZ que lista, então vale para esses arquivos e não para os outros em volta.
+
+O [**WZSC File Creator**](https://github.com/LostwaveItalia/WZSCFileCreator) também cria arquivos de créditos, sem o WerZatSong: passo a passo, com nomes para arquivos específicos escolhidos por número ou por padrão ou digitados numa planilha, e com uma verificação do que cada arquivo PKLZ recebe.
+
+### Atualizar os créditos
+
+Os créditos vêm junto com o WerZatSong, em `resources/credits/pklz-credits.tsv`. Esse arquivo é atualizado com a planilha a cada hora, então atualizar o WerZatSong também traz os créditos mais recentes. Uma busca nunca baixa nada, e quando faltam créditos, o WerZatSong avisa no final.
+
+Para ter agora mesmo o que a planilha diz, dar um clique duplo em **`update-credits.cmd`** no Windows, ou rodar **`sh update-credits.sh`** no macOS e no Linux (`npm run credits:update` funciona em qualquer lugar). Ele lê a planilha, procura pelo nome os arquivos PKLZ da pasta `database` e completa os créditos que faltavam nos arquivos de resultados que já estão em `logs`, em qualquer idioma em que tenham sido escritos. Os nomes que já estão lá nunca são mudados. Se não for possível acessar a planilha, ele avisa e nada muda. `-- --save <arquivo>` guarda uma cópia da planilha, e `-- --logs <pasta>` ou `-- --database <pasta>` usam outras pastas (com os arquivos de créditos desse banco de dados).
+
+Para corrigir ou adicionar um crédito em um computador só, criar **`credits-overrides.tsv`** na pasta do WerZatSong, com uma linha por arquivo PKLZ: o nome dele, depois quem fez as impressões digitais, quem o reservou e quem o sugeriu, separados por tabulações (vários nomes separados por `, `).
+
+Para adicionar créditos para todo mundo, preencher a planilha: as colunas claimed by, suggested by e PKLZ filename são tudo de que o WerZatSong precisa.
+
+### Quando a planilha muda
+
+| Mudança | O que acontece |
+|---|---|
+| Uma linha nova | É adicionada. |
+| Uma linha editada | O que ela diz agora substitui o que dizia antes. Uma célula esvaziada mantém o nome que tinha. |
+| Uma linha apagada | Continua conhecida. Todas as linhas que a planilha já teve ficam guardadas no arquivo de créditos, então uma linha tirada da planilha não leva nenhum crédito junto. |
+| Linhas, abas ou colunas mudadas de lugar | Nada muda. Uma linha é reconhecida pelo assunto dela (o ID do canal do YouTube, senão a URL, o título, o intervalo de IDs ou a tag, e o tipo de aba em que está), não pela posição, e as colunas são encontradas pelos cabeçalhos. |
+| A planilha esvaziada ou apagada | Nada se perde, pelo mesmo motivo. |
+| A planilha de repente citando outra pessoa para muitas fontes de uma vez (mais de 5% das linhas, ou mais de 200 quando isso for mais), como faria uma planilha danificada ou vandalizada | Nada é mudado, e a atualização explica o porquê. Se as mudanças estiverem certas, rodar de novo com `--force` (`npm run credits:update -- --force`). |
+
+<details>
+<summary><b>Mantendo os créditos atualizados (para quem cuida do WerZatSong)</b></summary>
+
+<br>
+
+Estes também funcionam com `--language`.
+
+- **`.github/workflows/update-credits.yml`** → a cada hora, o GitHub lê a planilha, roda `npm run credits:build` e faz o commit de `resources/credits/pklz-credits.tsv` quando algo mudou. Se não for possível baixar a planilha, a execução termina com um aviso e nada muda. Se a planilha citar outra pessoa para muitas fontes de uma vez, a execução falha. Quando essas mudanças estiverem certas, iniciar o workflow à mão pela aba **Actions** com *force* marcado.
+
+- **`npm run credits:build`** → o mesmo, à mão. Procura de novo cada arquivo PKLZ do arquivo de créditos e nunca tira nada. `-- --sheet <arquivo ou link>` lê uma cópia baixada da planilha (`.xlsx`, a exportação em HTML ou arquivos `.csv`) ou outro link. `-- --fresh --list <arquivo> --list <arquivo>` reconstrói o arquivo a partir de listas de arquivos PKLZ (árvores de pastas do banco de dados ou um caminho por linha, da mais nova para a mais antiga), que precisam incluir o conteúdo dos arquivos compactados em que alguns arquivos vêm, como os lotes do Reverbnation. `--report <arquivo>` também escreve de onde veio cada crédito. Termina com o código de saída 3 quando não é possível baixar a planilha.
+
+- **`npm run credits:report -- --database <pasta>`** → lista os créditos que cada arquivo PKLZ de uma pasta receberia, incluindo os arquivos de créditos que ela tem, e como cada um foi encontrado. `--tree <arquivo>` lê os nomes de uma lista em vez disso, e `--logs <pasta>` percorre os arquivos de resultados que já existem.
+
+O link da planilha é `CREDITS_SHEET`, no começo de `utils/credits.js`. A planilha só é lida, então ela precisa continuar compartilhada com "Qualquer pessoa com o link" como leitor. As regras para os nomes ficam em `utils/creditsRules.js`: `PEOPLE` tem o nome que os créditos mostram para cada apelido, `FAMILIES` os pacotes cujos autores são conhecidos (adicionar um pacote ali quando alguém disser que é dele), `SHEET_MAKERS` os nomes da planilha cujos arquivos PKLZ são todos feitos pelas mesmas pessoas, seja quem for que reservou as linhas deles, `NAMING_STYLES` os estilos de nome de arquivo que só uma pessoa usa, `NAMED_MAKERS` os jeitos de nomear arquivos PKLZ que dizem quem os fez, `PATH_MAKERS` os caminhos de músicas guardados que dizem quem fez um arquivo PKLZ, `OWN_FOLDERS` as pastas cujos arquivos PKLZ são todos feitos por uma pessoa só, e `FOLDER_FAMILIES` as pastas que guardam os arquivos PKLZ de uma pessoa, que só dão *talvez.*
+
+</details>
+
+---
+
+## Todas as opções
+
+As opções vão depois de `node werzatsong.js`. `node werzatsong.js --help` (ou `-h`) lista todas, e com nomes de opções depois, com ou sem os hífens, só essas: `--help webhook-name audfprint`. `--version` (ou `-v`) mostra a versão. `--help`, `--version`, `--update`, `--check` e `--folders` fazem o trabalho deles e param, seja o que for que o comando tenha além disso: nenhuma busca começa. Quando um comando tem mais de uma delas, só a primeira roda.
+
+| Opção | O que faz | Padrão |
+|---|---|---|
+| `--audfprint`, `--audiotag`, `--musicbrainz`, `--shazam` | Escolhem as buscas (pelo menos uma). | |
+| `--trim <segundos>` | Usa só o começo de cada música, por exemplo `--trim 60`, numa cópia MP3 a 320 kbps. Gravações longas são buscadas mais rápido. | a música inteira |
+| `--input <pasta>` | Busca as músicas de outra pasta, por exemplo `--input "D:/gravacoes"` ou `--input ~/Musicas/desconhecidas`. Um caminho relativo parte da pasta em que o comando é digitado. | `INPUT_FOLDER` no `.env`, senão `input` |
+| `--move-searched [palavras] [pasta]` | Quando a busca termina, move os arquivos que receberam uma resposta das buscas escolhidas com `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` ou `with-shazam`, para essa pasta ou para uma pasta nova dentro de `searched` na pasta de entrada (ver [Mover os arquivos buscados](#mover-os-arquivos-buscados)). | os arquivos esperam o Audfprint, ou cada busca quando o comando não tem `--audfprint` |
+| `--language <idioma>`, `-l` | O idioma de tudo o que o WerZatSong mostra e escreve (ver [Idiomas](#idiomas)). | `LANGUAGE` no `.env`, senão inglês |
+| `--no-discord [all \| keep-match \| keep-nomatch]` | Não publica nada no Discord, ou só algumas mensagens (ver [Rodar sem webhook ou sem uma chave de API](#rodar-sem-webhook-ou-sem-uma-chave-de-api)). | |
+| `--no-prompt` | Nunca para para perguntar nada. | |
+| `--webhook-link <link>` | Publica as mensagens do Discord desta execução neste webhook, que não é salvo (ver [Webhook, nome e imagem](#webhook-nome-e-imagem)). | `WEBHOOK_URL` no `.env` |
+| `--webhook-name <nome>` | O nome com que as mensagens do Discord desta execução são publicadas, de 1 a 80 caracteres. | `WEBHOOK_NAME` no `.env`, senão WerZatSong |
+| `--webhook-avatar <link>` | A imagem ao lado das mensagens do Discord desta execução, como link para uma imagem nos servidores do Discord. | `WEBHOOK_AVATAR` no `.env`, senão a do WerZatSong |
+| `--check` | Verifica a configuração sem buscar (ver [Primeira execução](#4-primeira-execução)). | |
+| `--update`, `-u` | Atualiza o WerZatSong (ver [Atualizar o WerZatSong](#atualizar-o-werzatsong)). | |
+| **Audfprint** | | |
+| `--folders` | Lista as pastas do banco de dados aceitas por `--folder`, cada uma com o número de arquivos PKLZ que a busca dela percorre. | |
+| `--folder <pasta>` | Busca só em uma pasta dentro de `database`, por exemplo `--folder "indie-rock"`. O caminho dela é escrito a partir da pasta `database` (`--folder "generos/indie-rock"`, com `/` ou `\`), ou só o nome quando apenas uma pasta tem esse nome. Maiúsculas e minúsculas não importam. | o banco de dados inteiro |
+| `--threads <número>` | Quantos arquivos do banco de dados são buscados ao mesmo tempo (no máximo 16, e menos quando falta memória: ver `MEMORY_KEPT_FREE_GB`). | `THREADS` no `.env`, senão as threads do processador do computador |
+| `--shifts <1-8>` | O cuidado com que as impressões digitais das músicas são feitas. Mais alto encontra mais, mas é mais lento, e `--shifts 2` busca mais rápido. | 4 |
+| `--shard-timeout <minutos>` | Quanto tempo um arquivo do banco de dados pode levar antes de ser parado e informado como falho. | 15 |
+| `--resume` | Retoma uma busca interrompida (ver abaixo). | |
+| `--merge <pasta>` | Manutenção do banco de dados (ver abaixo). | |
+| **MusicBrainz** | | |
+| `--musicbrainz-key <chaves>` | Acrescenta estas chaves do AcoustID, uma ou várias separadas por vírgulas, antes das do `ACOUSTID_KEY`, nesta execução (ver [Chaves de API para uma execução](#chaves-de-api-para-uma-execução)). | |
+| `--duration <min:max>` | As durações de música, em segundos, que o MusicBrainz procura (de 30 a 600). Para uma música curta, tentar `"30:200"`, para uma longa `"300:600"`. | `"140:360"` |
+| `--extension <segundos>` | Ajuda quando o começo da música precisa se alinhar melhor, por exemplo quando a gravação começa atrasada: tentar `--extension 15` se o começo parecer uns 15 segundos fora (no máximo 25). | 10 |
+| **Audiotag** | | |
+| `--audiotag-key <chaves>` | Acrescenta estas chaves do Audiotag, uma ou várias separadas por vírgulas, antes das do `AUDIOTAG_KEY`, nesta execução (ver [Chaves de API para uma execução](#chaves-de-api-para-uma-execução)). | |
+| `--audiotag-seconds <15-180>` | Quantos segundos de cada música, desde o começo, vão para o Audiotag (ver [A busca com o Audiotag](#a-busca-com-o-audiotag)). | `AUDIOTAG_SECONDS` no `.env`, senão 180 |
+| `--audiotag-min-seconds <5-60>` | Uma música mais curta que esse número de segundos é repetida até durar isso. | `AUDIOTAG_MIN_SECONDS` no `.env`, senão 15 |
+| `--audiotag-cooldown-min <0-300>` | A espera mais curta, em segundos, antes de cada música depois da primeira. | `AUDIOTAG_COOLDOWN_MIN` no `.env`, senão 10 |
+| `--audiotag-cooldown-max <0-300>` | A espera mais longa, em segundos, antes de cada música depois da primeira. Cada espera é um número aleatório de segundos entre as duas. | `AUDIOTAG_COOLDOWN_MAX` no `.env`, senão 30 |
+| `--audiotag-pause-after <0-1000>` | Uma pausa cada vez que esse número de músicas foi buscado com a mesma chave, 0 para nenhuma pausa. | `AUDIOTAG_PAUSE_AFTER` no `.env`, senão 100 |
+| `--audiotag-pause-seconds <60-3600>` | Quantos segundos essa pausa dura. | `AUDIOTAG_PAUSE_SECONDS` no `.env`, senão 300 |
+
+### Escrever as opções
+
+- As opções começam com `--`, exceto `-h`, `-v`, `-u` e `-l`. Nos nomes delas, maiúsculas e minúsculas não importam, nem os hifens ou sublinhados entre as palavras: `--AUDFPRINT`, `--Move-Searched`, `--moveSearched`, `--move_searched` e `-L` funcionam todos, assim como as opções dos comandos de créditos, do `update-werzatsong.cmd` e do `update-werzatsong.sh`. Nas palavras de `--no-discord`, `--language` e `--move-searched` as maiúsculas também não importam, como `KEEP-MATCH` ou `With-Shazam`. Pastas, nomes, links e chaves são usados como estão escritos.
+- Um valor com espaços, como um nome, uma pasta ou uma lista de chaves de API, pode ser escrito com ou sem aspas: depois de `--webhook-name`, `--input`, `--folder`, `--move-searched`, `--merge`, `--language`, `--audiotag-key` e `--musicbrainz-key`, as palavras até a próxima opção formam o valor, com um espaço entre elas.
+- As aspas ainda são necessárias para os caracteres que o terminal lê por conta própria, como `&` ou `|`. No Windows, um caminho entre aspas é escrito sem a barra invertida no final: `"D:\minhas músicas"`, e não `"D:\minhas músicas\"`.
+- As palavras que não pertencem a nenhuma opção recebem um aviso e são ignoradas. Uma palavra que é o nome de uma opção com um só `-` ou nenhum, como `-audfprint` ou `audfprint`, recebe um aviso que indica `--audfprint` (exceto depois de `--help` e no valor da opção que ela nomeia, como `folder` em `--folder old folder`), e no resto é lida como qualquer outra palavra.
+- Uma opção que o WerZatSong não tem, como `--extention` digitado no lugar de `--extension`, recebe um aviso, com a opção que provavelmente se queria quando há uma parecida, e é ignorada. Uma opção numérica com um valor que ela não aceita também recebe um aviso, e conta como ausente: é usada a configuração do `.env`, senão o valor padrão.
+
+### Retomar uma busca interrompida: `--resume`
+
+Se uma busca com o Audfprint parar no meio (a janela foi fechada, o computador reiniciou, ela travou), digitar:
+
+```
+node werzatsong.js --audfprint --resume
+```
+
+Só os arquivos do banco de dados que ela não tinha terminado são buscados, e depois tudo é informado como de costume. Só funciona se nenhuma outra busca tiver sido iniciada no meio-tempo, porque uma busca nova substitui o que o `--resume` precisa. Ele também lista as músicas a que as outras buscas ainda não tinham chegado, para uma execução nova.
+
+Quando a busca interrompida tinha `--move-searched`, os arquivos dela são movidos no fim como ela dizia, para a pasta dela: as respostas que as outras buscas deram antes da parada contam, e os arquivos que ainda esperam uma ficam. Um `--move-searched` digitado com o `--resume` toma o lugar dele, com as próprias palavras e a própria pasta.
+
+### Juntar os arquivos do banco de dados: `--merge`
+
+`--merge <pasta>` junta os arquivos PKLZ de uma pasta dentro de `database` (indicada como no `--folder`, ou `""` para a pasta `database` inteira) em poucos shards grandes, em uma pasta nova `<pasta>__merged` ao lado dela, e depois para. `--shard-files <número>` (padrão 64) define quantos arquivos PKLZ vão em cada shard, e `--max-dropped <porcentagem>` (padrão 3) descarta um shard que perderia mais do que essa parte dos hashes dele. Cada shard ganha ao lado um pequeno arquivo `.sources.json` que lembra de qual arquivo PKLZ veio cada música, para que as correspondências do shard mantenham os [créditos.](#créditos-dos-pklz)
+
+### Buscas do Audfprint mais rápidas
+
+- **isal:** instalado junto com os outros pacotes do Python (`pip install -r requirements.txt`), ele deixa o carregamento dos arquivos do banco de dados cerca de três vezes mais rápido.
+- **Junto com as buscas online:** quando o `--audfprint` roda junto com `--musicbrainz`, `--audiotag` ou `--shazam`, essas buscam enquanto o Audfprint lê o banco de dados, então uma execução leva mais ou menos o tempo da mais lenta das duas. Para cada música, as buscas online são executadas uma depois da outra: primeiro o MusicBrainz, depois o Audiotag, depois o Shazam.
+- **`--folder`** e **`--shifts 2`** deixam uma busca do Audfprint mais curta (ver [Todas as opções](#todas-as-opções)), e o [arquivo de configurações](#o-arquivo-de-configurações-env) tem as outras configurações que mudam a velocidade dela.
+
+---
+
+## O arquivo de configurações (.env)
+
+O WerZatSong guarda as configurações no arquivo `.env` da pasta dele. Ele abre com qualquer editor de texto (o Bloco de Notas no Windows, o TextEdit no macOS, o gedit, o Kate ou o nano no Linux). A primeira busca cria o `.env` como cópia do `.env.example`, que lista cada configuração abaixo com uma nota sobre o que ela aceita. No macOS e no Linux o `.env` fica oculto, como todo arquivo cujo nome começa com um ponto: **Cmd+Shift+.** o mostra no Finder, e **Ctrl+H** na maioria dos gerenciadores de arquivos do Linux.
+
+Cada linha é `NOME=valor`. Uma linha que começa com `#` é uma nota, que o WerZatSong ignora. Um valor vazio quer dizer o padrão, assim como uma configuração sem linha no `.env`, cuja linha pode ser copiada do `.env.example`. Um valor pode ser escrito com ou sem aspas, inclusive um caminho com espaços, barras invertidas ou `#`, e um `#` depois de um espaço começa uma nota no fim da linha.
+
+| Configuração | O que é |
+|---|---|
+| `WEBHOOK_URL` | O webhook do Discord em que os resultados são publicados. |
+| `WEBHOOK_NAME`, `WEBHOOK_AVATAR` | *Opcionais:* o nome com que as mensagens são publicadas e o link da imagem delas, os do WerZatSong quando vazios (ver [Webhook, nome e imagem](#webhook-nome-e-imagem)). |
+| `AUDIOTAG_KEY` | A chave do Audiotag, ou várias separadas por vírgulas, usadas uma por vez (ver [Várias chaves de API](#várias-chaves-de-api)). Para uma execução, `--audiotag-key` acrescenta chaves. |
+| `ACOUSTID_KEY` | A chave do AcoustID, ou várias separadas por vírgulas, usadas uma por vez (ver [Várias chaves de API](#várias-chaves-de-api)). Para uma execução, `--musicbrainz-key` acrescenta chaves. |
+| `LANGUAGE` | *Opcional:* o idioma das buscas sem `--language`, por exemplo `LANGUAGE=Português` ou `LANGUAGE=pt` (ver [Idiomas](#idiomas)). |
+| `INPUT_FOLDER` | *Opcional:* a pasta das músicas a buscar em vez de `input`, para toda busca sem `--input`. Um caminho relativo parte da pasta do WerZatSong, e `~` é a pasta pessoal. Uma pasta indicada aqui nunca é criada: se ela faltar, não for uma pasta ou estiver em uma das pastas que o WerZatSong esvazia (`temp`, `processed` e `precomputed`), a busca para e avisa. |
+| `DATABASE_FOLDER` | *Opcional:* a pasta dos arquivos PKLZ em vez de `database`, por exemplo em outro disco (ver [Adicionar o banco de dados de impressões digitais](#5-adicionar-o-banco-de-dados-de-impressões-digitais)), escrita como `INPUT_FOLDER`. Se ela faltar, a busca com o Audfprint para e avisa. |
+| `NODE_COMMAND`, `PYTHON_COMMAND`, `FFMPEG_COMMAND` | Como o Node.js, o Python e o FFmpeg são iniciados (normalmente `node`, `python` e `ffmpeg`). Para um programa que não está no PATH, escrever o caminho completo dele, por exemplo `C:\ffmpeg\bin\ffmpeg.exe` ou `/opt/homebrew/bin/ffmpeg`. |
+| `AUDIOTAG_SECONDS`, `AUDIOTAG_MIN_SECONDS`, `AUDIOTAG_COOLDOWN_MIN`, `AUDIOTAG_COOLDOWN_MAX`, `AUDIOTAG_PAUSE_AFTER`, `AUDIOTAG_PAUSE_SECONDS` | *Opcionais:* quanto de cada música vai para o Audiotag, e quanto tempo o WerZatSong espera entre uma música e outra (ver [A busca com o Audiotag](#a-busca-com-o-audiotag)). |
+| `THREADS` | *Opcional:* quantos arquivos do banco de dados são buscados ao mesmo tempo, para toda busca sem `--threads` (de 1 a 16, as threads do processador do computador quando vazio). Menos são usados quando falta memória (ver `MEMORY_KEPT_FREE_GB`). |
+| `MEMORY_KEPT_FREE_GB` | *Opcional:* quanta memória, em GB, fica livre para os outros programas além da que eles já usam (de 0 a 64, 4 quando vazio). O WerZatSong conta 0,6 GB para cada arquivo do banco de dados buscado ao mesmo tempo, então quando falta memória menos arquivos são buscados de uma vez, nunca menos de um, e um aviso informa isso. |
+| `SEQUENTIAL_MODES=on` | *Opcional:* roda as buscas online primeiro e o Audfprint depois, em vez de tudo ao mesmo tempo. |
+| `FAST_INFLATE=off` | *Opcional:* não usa o isal mesmo quando ele está instalado. |
+| `VERIFY_CHECKSUMS=always` | *Opcional:* confere em toda busca se cada arquivo do banco de dados não está danificado. Sem essa configuração (e sem o isal), cada arquivo é conferido na primeira vez em que é lido e depois mais ou menos uma vez por mês, enquanto não mudar. Com o isal, cada arquivo é conferido toda vez de qualquer jeito. |
+| `DISK_PRIORITY=normal` | *Opcional, só no Windows:* lê o banco de dados com prioridade normal mesmo quando o WerZatSong herda uma prioridade de disco baixa do programa que o iniciou, o que deixa uma busca bem mais lenta. |
+
+> [!CAUTION]
+> O arquivo `.env` guarda as chaves e o webhook. Ele nunca deve ser compartilhado: qualquer pessoa com o endereço do webhook pode publicar naquele canal.
+
+---
+
+## Atualizar o WerZatSong
+
+`node werzatsong.js --update` (ou `-u`) procura uma versão mais nova, diz qual encontrou e pergunta antes de mudar qualquer coisa. Clicar duas vezes em `update-werzatsong.cmd` (Windows) ou rodar `sh update-werzatsong.sh` (macOS e Linux) faz o mesmo. O WerZatSong nunca procura atualizações sozinho, e com `--no-prompt` a atualização segue sem perguntar.
+
+- **Uma pasta baixada como ZIP** recebe os arquivos da versão mais nova do GitHub: os novos ou diferentes são escritos, e o resto da pasta fica como está. A atualização nunca escreve em `.env`, `database`, `logs`, `cache`, `input` ou `credits-overrides.tsv`, e um `DATABASE_FOLDER` definido em `utils/consts.js` é mantido. Se a atualização parar no meio, rodá-la de novo termina a atualização.
+- **Uma pasta clonada com o Git** é atualizada com o Git (`git fetch`, depois `git merge --ff-only`). Se a atualização muda um arquivo editado na pasta, o Git para antes de mudar qualquer coisa e diz qual é o arquivo.
+
+Só conta uma versão mais nova do que a da pasta. Quando a atualização muda o `package.json` ou o `requirements.txt`, o `npm install` ou o `pip install -r requirements.txt` roda sozinho. Cada atualização também traz os [créditos](#atualizar-os-créditos) mais recentes.
+
+![O --update sem encontrar uma versão mais nova](../images/update.jpg)
+
+Para atualizar à mão:
+
+1. Baixar a versão nova como ZIP.
+2. Na pasta do WerZatSong, **manter** `.env`, `database`, `logs`, `cache` e `credits-overrides.tsv` (se existir), e **substituir todo o resto** pelos arquivos novos. Substituir só alguns arquivos mistura código antigo e novo, o que leva a erros que parecem bugs.
+3. Digitar de novo `npm install` e `pip install -r requirements.txt`.
+
+Com o Git, os passos 1 e 2 se resumem a `git pull` na pasta do WerZatSong.
+
+---
+
+## Quando algo dá errado
+
+<details>
+<summary><b>"... não é reconhecido como um comando interno ou externo" ou "command not found"</b></summary>
+
+<br>
+
+O sistema não encontra esse programa. Ver o [passo 1 da instalação,](#1-instalar-os-programas-de-que-o-werzatsong-precisa) e depois abrir uma janela nova do terminal.
+
+</details>
+
+<details>
+<summary><b>"Muitos arquivos de áudio!" ou "Arquivos em excesso!", com um limite de 30 arquivos por busca</b></summary>
+
+<br>
+
+Buscar o resto em um segundo lote. O `--move-searched` tira do caminho os que já foram buscados.
+
+</details>
+
+<details>
+<summary><b>"Falha ao converter ... para MP3"</b></summary>
+
+<br>
+
+O FFmpeg não conseguiu ler esse arquivo: ele pode estar danificado, ou em um formato para o qual esse FFmpeg não foi compilado. Os outros arquivos continuam sendo buscados. Converter o arquivo à mão com outro programa e depois colocar o MP3 na pasta de entrada também funciona.
+
+</details>
+
+<details>
+<summary><b>"... já está usando esta instalação do WerZatSong"</b></summary>
+
+<br>
+
+Outra busca ainda está rodando a partir da mesma pasta, talvez em outra janela. Esperar que ela termine.
+
+</details>
+
+<details>
+<summary><b>A URL do webhook ou uma chave de API "não é válida"</b></summary>
+
+<br>
+
+Copiar de novo do Discord ou do site, sem espaços. Uma URL de webhook sempre começa com `https://discord.com/api/webhooks/` seguido do código dela. As chaves já salvas podem ser corrigidas no [arquivo de configurações.](#o-arquivo-de-configurações-env)
+
+</details>
+
+<details>
+<summary><b>Nada chega no Discord</b></summary>
+
+<br>
+
+Conferir o `WEBHOOK_URL` no [arquivo de configurações](#o-arquivo-de-configurações-env), ou o link depois de `--webhook-link`, e se o comando não tem `--no-discord`. Se o webhook foi apagado no Discord, criar um novo.
+
+</details>
+
+<details>
+<summary><b>Um arquivo "é muito curto ou silencioso para ser pré-calculado" e é ignorado</b></summary>
+
+<br>
+
+A gravação é curta demais ou quase silenciosa para uma impressão digital. Os outros arquivos continuam sendo buscados.
+
+</details>
+
+<details>
+<summary><b>"Nada para retomar"</b></summary>
+
+<br>
+
+Não há nenhuma busca interrompida para retomar (ver [`--resume`](#retomar-uma-busca-interrompida---resume)). Iniciar uma busca normal.
+
+</details>
+
+<details>
+<summary><b>"Um caminho entre aspas termina com uma barra invertida"</b></summary>
+
+<br>
+
+No Windows, com `"D:\minhas músicas\"`, o Prompt de Comando e o Windows PowerShell 5.1 juntam o caminho às opções que vêm depois. O WerZatSong corrige isso quando consegue e, senão, para antes de buscar qualquer coisa. Escrever o caminho sem a barra invertida no final, `"D:\minhas músicas"`, ou com `/` (`"D:/minhas músicas/"`).
+
+</details>
+
+<details>
+<summary><b>No PowerShell, um comando <code>npm run</code> não recebe as opções dele</b></summary>
+
+<br>
+
+O PowerShell tira o `--` que passa as opções para o comando, e os comandos de créditos avisam. Escrevê-lo duas vezes (`npm run credits:file -- -- <pasta> --fingerprinted-by <nome>`), ou digitar o comando no Prompt de Comando.
+
+</details>
+
+<details>
+<summary><b>Um crédito parece errado ou está faltando</b></summary>
+
+<br>
+
+Conferir a linha do arquivo PKLZ na [planilha Lostwave Fingerprints](https://docs.google.com/spreadsheets/d/1JtbAJhd78Ji18LMKVmKrRbGEq_Q1zB7SrnIbCXrihxc/edit?usp=sharing) e corrigi-la lá, ou adicionar uma linha ao `credits-overrides.tsv` só para este computador (ver [Atualizar os créditos](#atualizar-os-créditos)).
+
+</details>
+
+<details>
+<summary><b>No macOS, toda busca com o Shazam falha com "CERTIFICATE_VERIFY_FAILED"</b></summary>
+
+<br>
+
+O Python do python.org não consegue verificar conexões seguras até o **Install Certificates.command** ter sido executado uma vez: clicar duas vezes nele na pasta do Python em **Aplicativos** (por exemplo **Python 3.13**) e buscar de novo. O Python do Homebrew não precisa disso.
+
+</details>
+
+<details>
+<summary><b>No macOS, toda busca com o MusicBrainz falha, ou "fpcalc_macos" não pode ser aberto</b></summary>
+
+<br>
+
+A busca com o MusicBrainz cria as impressões digitais com o `libs/fpcalc/fpcalc_macos`, e o macOS bloqueia na primeira vez que roda um programa de um desenvolvedor não identificado que veio num arquivo ZIP baixado. Permitir em **Ajustes do Sistema** → **Privacidade e Segurança** e buscar de novo. Uma cópia feita com `git clone` não é bloqueada.
+
+</details>
+
+**Qualquer outra coisa:** [relatar](https://github.com/Nel80s/WerZatSong/issues/new/choose) com o formulário de bug, junto com tudo o que o terminal mostrou e o que o `node werzatsong.js --check` diz. O terminal pode cortar o começo de uma saída longa: adicionar `> output.txt 2>&1` ao fim do comando guarda tudo em `output.txt`, pronto para anexar.
+
+---
+
+## Créditos de desenvolvimento
+
+Desenvolvido por **Nel** com contribuições de **Numerophobe,** **AzureBlast** e **Mystic65.**
+
+Reformulado por **some random account,** com um motor do Audfprint mais rápido feito por **EierkuchenHD.**
+
+Tradução para o português brasileiro: **(W.I.P.)**
+
+---
+
+## Licença
+
+O WerZatSong é distribuído sob a [licença MIT.](../LICENSE) Os programas incluídos em `libs` mantêm as próprias licenças: o [audfprint](https://github.com/dpwe/audfprint) (`libs/audfprint`), de Dan Ellis, sob a licença MIT, e o fpcalc (`libs/fpcalc`), do projeto [Chromaprint](https://github.com/acoustid/chromaprint), sob a licença LGPL 2.1.
