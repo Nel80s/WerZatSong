@@ -453,9 +453,35 @@ Keys that fail, or that Audiotag doesn't accept, are handled as described in [Se
 
 ### The Shazam search
 
-Shazam can answer a single part of a song with a confident match for the wrong song, so WerZatSong sends it up to 5 parts of 12 seconds spread over the song, from the middle outwards. A song counts as found when two parts give the same song at places in it that line up, or, for a song too short for two parts, when its one part does. A song found by only one part goes in the result file but isn't posted. When none of the first 5 parts matches anything, the song is taken as one Shazam doesn't know.
+Shazam can answer a single part of a song with a confident match for the wrong song, so WerZatSong sends it parts of 12 seconds spread over the song, from the middle outwards. A song counts as found when two parts give the same song at places in it that line up, or, for a song shorter than 24 seconds, which has no room for two parts side by side, when one part does. The search of a song stops as soon as it counts as found. A song of 24 seconds or more found by only one part goes in the result file but isn't posted.
 
-Shazam limits the searches when it gets more than a few parts close together, so WerZatSong sends it at most 3 parts in any 60 seconds, at least 2 seconds apart, counting the songs and runs just before, and says so before each wait longer than 5 seconds.
+**How many parts are sent**
+
+| What it does | Default | Setting in `.env` |
+|---|---|---|
+| How many parts of each song go to Shazam at most | As many as it takes to cover the song, at most 30 | `SHAZAM_MAX_WINDOWS` (1 to 100) |
+| After how many parts with no match at all the song is taken as one Shazam doesn't know | Half of the parts that cover the song, rounded up, at least 5 and at most 15 | `SHAZAM_GIVE_UP_AFTER` (1 to 100) |
+
+The parts that cover a song are one for every 12 seconds, and one more for a last stretch shorter than that: 30 parts cover 6 minutes. They are spread evenly, so they overlap when the length isn't a multiple of 12 seconds: for a song of 19 seconds, they are its first 12 seconds and its last 12 seconds. A song of 12 seconds or less is sent whole, as one part, and a song longer than 6 minutes gets 30 parts with gaps between them. With the defaults:
+
+| Length of the song | Parts at most | Parts tried when none of them matches anything |
+|---|---|---|
+| 12 seconds or less | 1 | 1 |
+| 24 seconds | 2 | 2 |
+| 1 minute | 5 | 5 |
+| 2 minutes | 10 | 5 |
+| 3 minutes | 15 | 8 |
+| 4 minutes | 20 | 10 |
+| 5 minutes | 25 | 13 |
+| 6 minutes or more | 30 | 15 |
+
+**Waits between parts**
+
+Shazam limits the searches when it gets more than a few parts close together, so WerZatSong sends it at most 3 parts in any 60 seconds, at least 2 seconds apart, counting the songs and runs just before, and says so before each wait longer than 5 seconds. At that pace, 15 parts take at least 4 minutes, and 30 parts at least 9.
+
+**Changing the settings**
+
+Each setting goes in the [settings file](#the-settings-file-env), for example `SHAZAM_MAX_WINDOWS=10`. For a single run, each one also has an option with the same name in lower case and with dashes, which takes the place of the setting: `--shazam-max-windows 10` (see [All options](#all-options)). A value that can't be used, such as one out of range, is reported when it would be used, and the next one in line takes its place: the value in `.env`, then the default.
 
 <details>
 <summary><b>When Shazam limits the searches or doesn't answer</b></summary>
@@ -491,7 +517,7 @@ The MusicBrainz, Audiotag and Shazam searches also write two logs each in the sa
 |---|---|---|
 | MusicBrainz | `_musicbrainz_activity.jsonl`, with the matches, the tracks that scored under 60% and how many AcoustID searches got no answer | `_musicbrainz_debug.jsonl` |
 | Audiotag | `_audiotag_activity.jsonl`, with what Audiotag answered, the match or the error, how many seconds it got, and the format and size of the file sent | `_audiotag_debug.jsonl` |
-| Shazam | `_shazam_activity.jsonl`, with what every part of the song that was tried got | `_shazam_debug.jsonl` |
+| Shazam | `_shazam_activity.jsonl`, with the length of the song, the two limits it was searched with and what every part that was tried got | `_shazam_debug.jsonl` |
 
 ### Audfprint labels
 
@@ -647,6 +673,9 @@ Options go after `node werzatsong.js`. `node werzatsong.js --help` (or `-h`) lis
 | `--audiotag-cooldown-max <0-300>` | The longest wait, in seconds, before each song after the first. Each wait is a random number of seconds between the two. | `AUDIOTAG_COOLDOWN_MAX` in `.env`, otherwise 30 |
 | `--audiotag-pause-after <0-1000>` | A pause every time this many songs have been searched with the same key, 0 for none. | `AUDIOTAG_PAUSE_AFTER` in `.env`, otherwise 100 |
 | `--audiotag-pause-seconds <60-3600>` | How many seconds that pause lasts. | `AUDIOTAG_PAUSE_SECONDS` in `.env`, otherwise 300 |
+| **Shazam** | | |
+| `--shazam-max-windows <1-100>` | How many parts of 12 seconds of each song go to Shazam at most (see [The Shazam search](#the-shazam-search)). | `SHAZAM_MAX_WINDOWS` in `.env`, otherwise as many as it takes to cover the song, at most 30 |
+| `--shazam-give-up-after <1-100>` | After how many parts with no match at all the song is taken as one Shazam doesn't know. | `SHAZAM_GIVE_UP_AFTER` in `.env`, otherwise half of the parts that cover the song, rounded up, at least 5 and at most 15 |
 
 ### Writing the options
 
@@ -697,6 +726,7 @@ Each line is `NAME=value`. A line that starts with `#` is a note, which WerZatSo
 | `DATABASE_FOLDER` | *Optional:* the folder of the PKLZ files instead of `database`, for example on another drive (see [Add the fingerprint database](#5-add-the-fingerprint-database)), written like `INPUT_FOLDER`. When it is missing, the Audfprint search stops and says so. |
 | `NODE_COMMAND`, `PYTHON_COMMAND`, `FFMPEG_COMMAND` | How Node.js, Python and FFmpeg are started (normally `node`, `python` and `ffmpeg`). For a program that isn't on PATH, write its full path, for example `C:\ffmpeg\bin\ffmpeg.exe` or `/opt/homebrew/bin/ffmpeg`. |
 | `AUDIOTAG_SECONDS`, `AUDIOTAG_MIN_SECONDS`, `AUDIOTAG_COOLDOWN_MIN`, `AUDIOTAG_COOLDOWN_MAX`, `AUDIOTAG_PAUSE_AFTER`, `AUDIOTAG_PAUSE_SECONDS` | *Optional:* how much of each song goes to Audiotag, and how long WerZatSong waits between songs (see [The Audiotag search](#the-audiotag-search)). |
+| `SHAZAM_MAX_WINDOWS`, `SHAZAM_GIVE_UP_AFTER` | *Optional:* how many parts of each song go to Shazam at most, and after how many parts with no match at all the song is taken as one Shazam doesn't know (see [The Shazam search](#the-shazam-search)). |
 | `THREADS` | *Optional:* how many database files are searched at the same time, for every search without `--threads` (1 to 16, the computer's processor threads when empty). Fewer are used when memory is short (see `MEMORY_KEPT_FREE_GB`). |
 | `MEMORY_KEPT_FREE_GB` | *Optional:* how much memory, in GB, stays free for the other programs on top of what they already use (0 to 64, 4 when empty). WerZatSong counts 0.6 GB for each database file searched at the same time, so when memory is short fewer are searched at once, never less than one, and a warning says so. |
 | `SEQUENTIAL_MODES=on` | *Optional:* runs the online searches first and Audfprint after them, instead of at the same time. |

@@ -453,9 +453,35 @@ As chaves que falham, ou que o Audiotag não aceita, são tratadas como descrito
 
 ### A busca com o Shazam
 
-O Shazam pode responder a uma única parte de uma música com uma correspondência confiante para a música errada, então o WerZatSong envia até 5 partes de 12 segundos espalhadas pela música, do meio para as pontas. Uma música conta como encontrada quando duas partes dão a mesma música em pontos que batem, ou, para uma música curta demais para duas partes, quando a única parte dela dá. Uma música encontrada por uma só parte vai para o arquivo de resultados, mas não é publicada. Quando nenhuma das 5 primeiras partes encontra algo, a música é tomada como uma que o Shazam não conhece.
+O Shazam pode responder a uma única parte de uma música com uma correspondência confiante para a música errada, então o WerZatSong envia partes de 12 segundos espalhadas pela música, do meio para as pontas. Uma música conta como encontrada quando duas partes dão a mesma música em pontos que batem, ou, para uma música de menos de 24 segundos, onde duas partes não cabem lado a lado, quando uma parte dá. A busca de uma música para assim que ela conta como encontrada. Uma música de 24 segundos ou mais encontrada por uma só parte vai para o arquivo de resultados, mas não é publicada.
 
-O Shazam limita as buscas quando recebe mais do que poucas partes próximas umas das outras, então o WerZatSong envia no máximo 3 partes em 60 segundos, com pelo menos 2 segundos de intervalo, contando as músicas e as execuções logo antes, e avisa antes de cada espera de mais de 5 segundos.
+**Quantas partes são enviadas**
+
+| O que faz | Padrão | Configuração no `.env` |
+|---|---|---|
+| Quantas partes de cada música vão no máximo para o Shazam | Quantas forem necessárias para cobrir a música, no máximo 30 | `SHAZAM_MAX_WINDOWS` (de 1 a 100) |
+| Depois de quantas partes sem nenhuma correspondência a música é tomada como uma que o Shazam não conhece | Metade das partes que cobrem a música, arredondada para cima, no mínimo 5 e no máximo 15 | `SHAZAM_GIVE_UP_AFTER` (de 1 a 100) |
+
+As partes que cobrem uma música são uma para cada 12 segundos, mais uma para um último trecho mais curto: 30 partes cobrem 6 minutos. Elas são distribuídas por igual, então se sobrepõem quando a duração não é um múltiplo de 12 segundos: para uma música de 19 segundos, as partes são os primeiros 12 segundos dela e os últimos 12. Uma música de 12 segundos ou menos é enviada inteira, como uma só parte, e uma música de mais de 6 minutos recebe 30 partes com intervalos entre elas. Com os valores padrão:
+
+| Duração da música | Partes no máximo | Partes testadas quando nenhuma encontra algo |
+|---|---|---|
+| 12 segundos ou menos | 1 | 1 |
+| 24 segundos | 2 | 2 |
+| 1 minuto | 5 | 5 |
+| 2 minutos | 10 | 5 |
+| 3 minutos | 15 | 8 |
+| 4 minutos | 20 | 10 |
+| 5 minutos | 25 | 13 |
+| 6 minutos ou mais | 30 | 15 |
+
+**Esperas entre uma parte e outra**
+
+O Shazam limita as buscas quando recebe mais do que poucas partes próximas umas das outras, então o WerZatSong envia no máximo 3 partes em 60 segundos, com pelo menos 2 segundos de intervalo, contando as músicas e as execuções logo antes, e avisa antes de cada espera de mais de 5 segundos. Nesse ritmo, 15 partes levam pelo menos 4 minutos, e 30 partes pelo menos 9.
+
+**Mudar as configurações**
+
+Cada configuração vai no [arquivo de configurações](#o-arquivo-de-configurações-env), por exemplo `SHAZAM_MAX_WINDOWS=10`. Para uma só execução, cada uma também tem uma opção com o mesmo nome em minúsculas e com hifens, que fica no lugar da configuração: `--shazam-max-windows 10` (ver [Todas as opções](#todas-as-opções)). Um valor que não pode ser usado, como um fora do intervalo, é apontado quando seria usado, e o seguinte fica no lugar dele: o valor do `.env`, depois o padrão.
 
 <details>
 <summary><b>Quando o Shazam limita as buscas ou não responde</b></summary>
@@ -491,7 +517,7 @@ As buscas com o MusicBrainz, o Audiotag e o Shazam também escrevem dois registr
 |---|---|---|
 | MusicBrainz | `_musicbrainz_activity.jsonl`, com as correspondências, as faixas com pontuação abaixo de 60% e quantas buscas no AcoustID ficaram sem resposta | `_musicbrainz_debug.jsonl` |
 | Audiotag | `_audiotag_activity.jsonl`, com o que o Audiotag respondeu, a correspondência ou o erro, quantos segundos ele recebeu, e o formato e o tamanho do arquivo enviado | `_audiotag_debug.jsonl` |
-| Shazam | `_shazam_activity.jsonl`, com o que cada parte testada da música obteve | `_shazam_debug.jsonl` |
+| Shazam | `_shazam_activity.jsonl`, com a duração da música, os dois limites da busca dela e o que cada parte testada obteve | `_shazam_debug.jsonl` |
 
 ### Os rótulos do Audfprint
 
@@ -647,6 +673,9 @@ As opções vão depois de `node werzatsong.js`. `node werzatsong.js --help` (ou
 | `--audiotag-cooldown-max <0-300>` | A espera mais longa, em segundos, antes de cada música depois da primeira. Cada espera é um número aleatório de segundos entre as duas. | `AUDIOTAG_COOLDOWN_MAX` no `.env`, senão 30 |
 | `--audiotag-pause-after <0-1000>` | Uma pausa cada vez que esse número de músicas foi buscado com a mesma chave, 0 para nenhuma pausa. | `AUDIOTAG_PAUSE_AFTER` no `.env`, senão 100 |
 | `--audiotag-pause-seconds <60-3600>` | Quantos segundos essa pausa dura. | `AUDIOTAG_PAUSE_SECONDS` no `.env`, senão 300 |
+| **Shazam** | | |
+| `--shazam-max-windows <1-100>` | Quantas partes de 12 segundos de cada música vão no máximo para o Shazam (ver [A busca com o Shazam](#a-busca-com-o-shazam)). | `SHAZAM_MAX_WINDOWS` no `.env`, senão quantas forem necessárias para cobrir a música, no máximo 30 |
+| `--shazam-give-up-after <1-100>` | Depois de quantas partes sem nenhuma correspondência a música é tomada como uma que o Shazam não conhece. | `SHAZAM_GIVE_UP_AFTER` no `.env`, senão metade das partes que cobrem a música, arredondada para cima, no mínimo 5 e no máximo 15 |
 
 ### Escrever as opções
 
@@ -697,6 +726,7 @@ Cada linha é `NOME=valor`. Uma linha que começa com `#` é uma nota, que o Wer
 | `DATABASE_FOLDER` | *Opcional:* a pasta dos arquivos PKLZ em vez de `database`, por exemplo em outro disco (ver [Adicionar o banco de dados de impressões digitais](#5-adicionar-o-banco-de-dados-de-impressões-digitais)), escrita como `INPUT_FOLDER`. Se ela faltar, a busca com o Audfprint para e avisa. |
 | `NODE_COMMAND`, `PYTHON_COMMAND`, `FFMPEG_COMMAND` | Como o Node.js, o Python e o FFmpeg são iniciados (normalmente `node`, `python` e `ffmpeg`). Para um programa que não está no PATH, escrever o caminho completo dele, por exemplo `C:\ffmpeg\bin\ffmpeg.exe` ou `/opt/homebrew/bin/ffmpeg`. |
 | `AUDIOTAG_SECONDS`, `AUDIOTAG_MIN_SECONDS`, `AUDIOTAG_COOLDOWN_MIN`, `AUDIOTAG_COOLDOWN_MAX`, `AUDIOTAG_PAUSE_AFTER`, `AUDIOTAG_PAUSE_SECONDS` | *Opcionais:* quanto de cada música vai para o Audiotag, e quanto tempo o WerZatSong espera entre uma música e outra (ver [A busca com o Audiotag](#a-busca-com-o-audiotag)). |
+| `SHAZAM_MAX_WINDOWS`, `SHAZAM_GIVE_UP_AFTER` | *Opcionais:* quantas partes de cada música vão no máximo para o Shazam, e depois de quantas partes sem nenhuma correspondência a música é tomada como uma que o Shazam não conhece (ver [A busca com o Shazam](#a-busca-com-o-shazam)). |
 | `THREADS` | *Opcional:* quantos arquivos do banco de dados são buscados ao mesmo tempo, para toda busca sem `--threads` (de 1 a 16, as threads do processador do computador quando vazio). Menos são usados quando falta memória (ver `MEMORY_KEPT_FREE_GB`). |
 | `MEMORY_KEPT_FREE_GB` | *Opcional:* quanta memória, em GB, fica livre para os outros programas além da que eles já usam (de 0 a 64, 4 quando vazio). O WerZatSong conta 0,6 GB para cada arquivo do banco de dados buscado ao mesmo tempo, então quando falta memória menos arquivos são buscados de uma vez, nunca menos de um, e um aviso informa isso. |
 | `SEQUENTIAL_MODES=on` | *Opcional:* roda as buscas online primeiro e o Audfprint depois, em vez de tudo ao mesmo tempo. |

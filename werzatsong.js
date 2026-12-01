@@ -287,6 +287,15 @@ function audiotagLimits(name){
     return { min, max, default: fallback }
 }
 
+// The Shazam settings in .env and the values they take: the most windows
+// (parts of 12 seconds) a song gets, and after how many windows with no match
+// at all it counts as one Shazam doesn't know. They have no fixed default:
+// without them, scripts/shazam.py works both out from the length of each song.
+const SHAZAM_SETTINGS = {
+    SHAZAM_MAX_WINDOWS: { min: 1, max: 100 },
+    SHAZAM_GIVE_UP_AFTER: { min: 1, max: 100 }
+}
+
 // -h, -v, -u, --check and --folders each do their job and stop, whatever else
 // the command has. When it has more than one of them, only the first one runs.
 const STANDALONE_OPTIONS = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version', '--update': 'update', '-u': 'update', '--check': 'check', '--folders': 'folders' }
@@ -366,6 +375,9 @@ const parser = yargs(yargsArgs)
 .option('audiotag-cooldown-max', { type: 'string', description: t('opt_audiotag_cooldown_max', audiotagLimits('AUDIOTAG_COOLDOWN_MAX')) })
 .option('audiotag-pause-after', { type: 'string', description: t('opt_audiotag_pause_after', audiotagLimits('AUDIOTAG_PAUSE_AFTER')) })
 .option('audiotag-pause-seconds', { type: 'string', description: t('opt_audiotag_pause_seconds', audiotagLimits('AUDIOTAG_PAUSE_SECONDS')) })
+// Shazam options: each one overrides its setting in .env for this run
+.option('shazam-max-windows', { type: 'string', description: t('opt_shazam_max_windows', SHAZAM_SETTINGS.SHAZAM_MAX_WINDOWS) })
+.option('shazam-give-up-after', { type: 'string', description: t('opt_shazam_give_up_after', SHAZAM_SETTINGS.SHAZAM_GIVE_UP_AFTER) })
 // Audfprint options
 .option('folder', { type: 'string', description: t('opt_folder') })
 .option('threads', { type: 'number', description: t('opt_threads') })
@@ -2189,6 +2201,30 @@ const SHAZAM_DEBUG_LOG = '_shazam_debug.jsonl'
 // Set when shazamio is too old, or when Shazam still limits the searches or
 // gives no answer after every pause: every later song would fail the same way.
 let shazamStopped = false
+let shazamSettings = null
+
+// Each setting comes from its option when the command has one
+// (--shazam-max-windows for SHAZAM_MAX_WINDOWS), otherwise from .env,
+// otherwise it is null and scripts/shazam.py works it out from the length of
+// each song. A value that cannot be used is reported when the next one in
+// line does not take its place, as with the Audiotag settings.
+function readShazamSettings(env, { report = false } = {}){
+    const settings = {}
+    const byLength = t('shazam_by_length')
+    for(const [name, { min, max }] of Object.entries(SHAZAM_SETTINGS)){
+        const fromEnv = wholeNumber(env[name], min, max)
+        const option = name.toLowerCase().replace(/_/g, '-')
+        const fromOption = wholeNumber(argv[option], min, max)
+        if(report && fromEnv.text && !fromEnv.valid && !fromOption.valid)
+            warning(t('env_number_invalid', { name, value: fromEnv.text, min, max, fallback: byLength }), Mode.SHAZAM)
+        const base = fromEnv.valid ? fromEnv.number : null
+        if(report && fromOption.text !== null && !fromOption.valid)
+            warning(t('option_number_invalid', { option, value: fromOption.text, min, max, fallback: base ?? byLength }), Mode.SHAZAM)
+        settings[name] = fromOption.valid ? fromOption.number : base
+    }
+    return settings
+}
+
 // The seconds in which scripts/shazam.py sends Shazam at most 3 windows, as
 // the last song left them: they grow each time Shazam limits the searches and
 // last for the run (0 before the first song: the script's own). The times of
@@ -2223,9 +2259,12 @@ async function shazam(env, file, original){
     try {
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
         await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', original || file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
+        const { SHAZAM_MAX_WINDOWS: maxWindows, SHAZAM_GIVE_UP_AFTER: giveUpAfter } = shazamSettings || readShazamSettings(env)
         const { stdout } = await runToolLines(env.PYTHON_COMMAND,
             [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,
-                ...(shazamSpan > 0 ? ['--span', String(shazamSpan)] : [])],
+                ...(shazamSpan > 0 ? ['--span', String(shazamSpan)] : []),
+                ...(maxWindows !== null ? ['--max-windows', String(maxWindows)] : []),
+                ...(giveUpAfter !== null ? ['--give-up-after', String(giveUpAfter)] : [])],
             line => announceShazam(line, fileBasename))
         const answer = JSON.parse(stdout.trim().split('\n').pop())
         if(Number.isFinite(answer.span))
@@ -2236,6 +2275,9 @@ async function shazam(env, file, original){
             song: answer.song,
             link: answer.link,
             skew: answer.skew,
+            seconds: answer.seconds,
+            maxWindows: answer.max_windows,
+            giveUpAfter: answer.give_up_after,
             windows: answer.windows
         })
         if(answer.confirmed || !answer.stopped)
@@ -2243,8 +2285,9 @@ async function shazam(env, file, original){
         const song = [answer.song, answer.link].filter(Boolean).join('\n')
         const where = { found: answer.at.length, tried: answer.tried, seconds: SHAZAM_WINDOW_SECONDS }
         if(answer.song && answer.confirmed){
-            // Confirmed by a single part only when the song is too short for two.
-            const note = answer.tried === 1 ? t('shazam_found_short', where) : t('shazam_found_in', where)
+            // Confirmed by a single part only when the song is too short for
+            // two parts side by side.
+            const note = answer.at.length === 1 ? t('shazam_found_short', where) : t('shazam_found_in', where)
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${note}\n`)
             await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile)
         }
@@ -2896,6 +2939,9 @@ async function init(){
             warning(reason, Mode.SHAZAM)
             modes = modes.filter(mode => mode !== Mode.SHAZAM)
         }
+        // Read once, so a value that can't be used is reported once.
+        else
+            shazamSettings = readShazamSettings(env, { report: true })
     }
     const moveModesChosen = moveFolder !== null ? moveRule(moveChoice.words, commandModes, modes, moveFolder) : null
     const unconverted = await convertFiles(env, converts)

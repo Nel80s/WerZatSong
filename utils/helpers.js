@@ -139,6 +139,7 @@ const WERZATSONG_OPTIONS = [
     'no-discord', 'no-prompt', 'webhook-link', 'webhook-name', 'webhook-avatar',
     'musicbrainz-key', 'duration', 'extension',
     'audiotag-key', 'audiotag-seconds', 'audiotag-min-seconds', 'audiotag-cooldown-min', 'audiotag-cooldown-max', 'audiotag-pause-after', 'audiotag-pause-seconds',
+    'shazam-max-windows', 'shazam-give-up-after',
     'folder', 'threads', 'shifts', 'shard-timeout', 'resume',
     'merge', 'shard-files', 'max-dropped'
 ]
