@@ -199,7 +199,6 @@ const MAX_PREP_CONCURRENCY = 16            // upper bound for parallel ffmpeg/pr
 const MUSICBRAINZ_MIN_SCORE = 60           // percentage
 const PROGRAM_VERSION = 'v3.1.1'
 const RESULTS_FOLDER = join(consts.LOGS_FOLDER, generateUnique())
-const SHAZAM_SLEEP = 1.5                   // seconds
 const WEBHOOK_SLEEP = 2                    // seconds between Discord posts (coarse rate limiting)
 const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped
 // Memory one matching thread needs at its peak, while it loads a database file:
@@ -1778,16 +1777,26 @@ let musicbrainzStopped = false
 // scripts/musicbrainz.js).
 let musicbrainzKeyIndex = 0
 
-// A line of scripts/musicbrainz.js shown as it comes: a key AcoustID turned
-// down, left out for the rest of the run, or a switch to the next key. A key
-// shows only as its last 4 characters: the terminal's text may be pasted into
-// a bug report.
-function announceMusicbrainzKey(env, line, file){
-    if(!line.startsWith('{"dropped"') && !line.startsWith('{"switched"'))
+// A line of scripts/musicbrainz.js shown as it comes: how many lookups the
+// search makes at most, how many are done, a key AcoustID turned down, left
+// out for the rest of the run, or a switch to the next key. A key shows only
+// as its last 4 characters: the terminal's text may be pasted into a bug
+// report.
+function announceMusicbrainz(env, line, file){
+    if(!['{"plan"', '{"progress"', '{"dropped"', '{"switched"'].some(start => line.startsWith(start)))
         return
     let entry
     try { entry = JSON.parse(line) }
     catch { return }
+    if(entry.plan){
+        const { searches, fingerprints, extension, durations, min, max, interval } = entry.plan
+        info(t('musicbrainz_plan', { file, searches, fingerprints, extension, durations, min, max, time: formatSeconds(searches * interval * 1000) }), Mode.MUSICBRAINZ)
+        return
+    }
+    if(entry.progress){
+        info(t('musicbrainz_progress', { file, done: entry.progress.done, searches: entry.progress.searches, time: formatSeconds(entry.progress.left * 1000) }), Mode.MUSICBRAINZ)
+        return
+    }
     if(entry.switched){
         warning(t('acoustid_key_switch', { file, error: entry.switched.error, from: entry.switched.from, to: entry.switched.to }), Mode.MUSICBRAINZ)
         return
@@ -1810,7 +1819,7 @@ async function musicbrainz(env, file, extension, duration){
         await runTool(env.NODE_COMMAND, [consts.FPCALC_SCRIPT, `--file=${file}`, `--extension=${extension}`])
         const { stdout } = await runToolLines(env.NODE_COMMAND, [consts.MUSICBRAINZ_SCRIPT, `--file=${fileBasename}`, `--duration=${duration}`,
             `--min-score=${MUSICBRAINZ_MIN_SCORE}`, `--key-index=${musicbrainzKeyIndex}`, `--log=${searchLog(MUSICBRAINZ_DEBUG_LOG)}`],
-        line => announceMusicbrainzKey(env, line, fileBasename))
+        line => announceMusicbrainz(env, line, fileBasename))
         const answer = JSON.parse(stdout.trim().split('\n').pop())
         musicbrainzKeyIndex = answer.keyIndex
         if(answer.noKeysLeft)
@@ -2166,8 +2175,8 @@ async function audiotag(env, file, original){
 
 // scripts/shazam.py reads a 16 kHz mono WAV, cuts it into 12-second windows
 // and answers with one line of JSON at the end, after a line for each pause
-// it makes (see announceShazamPause). It exits with this code when the
-// installed shazamio is older than 0.9.0.
+// and each long wait it makes (see announceShazam). It exits with this code
+// when the installed shazamio is older than 0.9.0.
 const SHAZAM_FOLDER = join(consts.TEMP_FOLDER, 'shazam')
 const SHAZAM_WINDOW_SECONDS = 12
 const SHAZAM_TOO_OLD_EXIT = 3
@@ -2180,41 +2189,47 @@ const SHAZAM_DEBUG_LOG = '_shazam_debug.jsonl'
 // Set when shazamio is too old, or when Shazam still limits the searches or
 // gives no answer after every pause: every later song would fail the same way.
 let shazamStopped = false
-// The seconds scripts/shazam.py leaves between two windows, which grow each
-// time Shazam limits the searches and last for the run, and when the last
-// song's script ended: the next song waits out what is left of that time.
-let shazamGap = 0
-let shazamEnded = 0
+// The seconds in which scripts/shazam.py sends Shazam at most 3 windows, as
+// the last song left them: they grow each time Shazam limits the searches and
+// last for the run (0 before the first song: the script's own). The times of
+// the last windows sent are kept in consts.SHAZAM_SENT_FILE, so the next song,
+// and the next run, wait their turn too.
+let shazamSpan = 0
 
-// A pause of scripts/shazam.py, shown as it starts: how long it lasts and what
-// comes after it if Shazam fails again.
-function announceShazamPause(line, file){
-    if(!line.startsWith('{"pause"'))
+// A line of scripts/shazam.py shown as it comes: a pause, with how long it
+// lasts and what comes after it if Shazam fails again, or a wait before the
+// next window.
+function announceShazam(line, file){
+    if(!line.startsWith('{"pause"') && !line.startsWith('{"wait"'))
         return
-    let pause
-    try { pause = JSON.parse(line) }
+    let entry
+    try { entry = JSON.parse(line) }
     catch { return }
-    const then = pause.next.length > 0
-        ? t('shazam_pause_then', { pauses: pause.next.map(seconds => `${seconds} s`).join(', ') })
+    if(entry.wait !== undefined){
+        info(t('shazam_wait', { file, seconds: entry.wait, parts: entry.burst, span: entry.span }), Mode.SHAZAM)
+        return
+    }
+    const then = entry.next.length > 0
+        ? t('shazam_pause_then', { pauses: entry.next.map(seconds => `${seconds} s`).join(', ') })
         : t('shazam_pause_last')
-    const text = pause.reason === 'rate limited' ? 'shazam_pause_limited' : 'shazam_pause_no_answer'
-    const gap = Number.isFinite(pause.gap) ? ` ${t('shazam_gap', { gap: pause.gap })}` : ''
-    warning(t(text, { file, seconds: pause.pause, timeout: pause.timeout, then }) + gap, Mode.SHAZAM)
+    const text = entry.reason === 'rate limited' ? 'shazam_pause_limited' : 'shazam_pause_no_answer'
+    const span = Number.isFinite(entry.span) ? ` ${t('shazam_span', { parts: entry.burst, span: entry.span })}` : ''
+    warning(t(text, { file, seconds: entry.pause, timeout: entry.timeout, then }) + span, Mode.SHAZAM)
 }
 
 async function shazam(env, file, original){
     const fileBasename = basename(file)
     const wav = join(SHAZAM_FOLDER, `${trimExtension(fileBasename)}.wav`)
     try {
-        await sleep(Math.max(SHAZAM_SLEEP, shazamGap - (Date.now() - shazamEnded) / 1000))
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
         await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', original || file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
         const { stdout } = await runToolLines(env.PYTHON_COMMAND,
-            [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, ...(shazamGap > 0 ? ['--gap', String(shazamGap)] : [])],
-            line => announceShazamPause(line, fileBasename))
+            [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,
+                ...(shazamSpan > 0 ? ['--span', String(shazamSpan)] : [])],
+            line => announceShazam(line, fileBasename))
         const answer = JSON.parse(stdout.trim().split('\n').pop())
-        if(Number.isFinite(answer.gap))
-            shazamGap = answer.gap
+        if(Number.isFinite(answer.span))
+            shazamSpan = answer.span
         appendLogLine(searchLog(SHAZAM_ACTIVITY_LOG), {
             file: fileBasename,
             resultStatus: answer.confirmed ? 'found' : answer.song ? 'found_once' : answer.stopped === 'rate limited' ? 'rate_limited' : answer.stopped ? 'no_answer' : 'not_found',
@@ -2261,7 +2276,6 @@ async function shazam(env, file, original){
             warning(t('search_failed', { mode: Mode.SHAZAM, file: fileBasename, error: toolError(error) }), Mode.SHAZAM)
     }
     finally {
-        shazamEnded = Date.now()
         rmSync(wav, { force: true })
     }
 }

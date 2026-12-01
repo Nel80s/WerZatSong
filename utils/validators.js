@@ -36,9 +36,13 @@ async function requestValue(request){
     }
     if(inputEnded)
         return null
+    // On Windows the console reads the line itself, so Ctrl+V, right-click,
+    // the arrow keys and F7 work as in any Command Prompt line. readline's own
+    // line editing puts the console in raw mode, where Ctrl+V pastes nothing.
     const rl = readline.createInterface({
         input: process.stdin,
-        output: process.stdout
+        output: process.stdout,
+        terminal: process.platform === 'win32' ? false : undefined
     })
     return await new Promise(resolve => {
         let answer = null

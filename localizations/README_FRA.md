@@ -11,9 +11,9 @@
 ![Taille du code](https://img.shields.io/github/languages/code-size/Nel80s/WerZatSong?style=flat-square&label=code)
 [![Signalements ouverts](https://img.shields.io/github/issues/Nel80s/WerZatSong?style=flat-square&label=signalements%20ouverts)](https://github.com/Nel80s/WerZatSong/issues)
 
-![Plateforme](https://img.shields.io/badge/plateforme-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
+![Plateformes](https://img.shields.io/badge/plateforme-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-n%C3%A9cessaire-000000?style=flat-square&logo=rust&logoColor=white)
-![build tools C++](https://img.shields.io/badge/build%20tools%20C%2B%2B-n%C3%A9cessaire-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![Build Tools C++](https://img.shields.io/badge/build%20tools%20C%2B%2B-n%C3%A9cessaire-00599C?style=flat-square&logo=cplusplus&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FFmpeg](https://img.shields.io/badge/FFmpeg-n%C3%A9cessaire-007808?style=flat-square&logo=ffmpeg&logoColor=white)
@@ -30,7 +30,7 @@
 
 ---
 
-WerZatSong sert aux enregistrements dont le titre et l'artiste ne sont pas connus. Les enregistrements vont dans un dossier, une commande lance la recherche, et WerZatSong cherche chaque chanson de quatre façons au maximum. Ce qu'il trouve est enregistré dans des fichiers texte sur l'ordinateur et peut aussi être publié dans un salon Discord.
+**WerZatSong** sert aux fichiers audio dont le titre et l'artiste ne sont pas connus. Les enregistrements vont dans un dossier, une commande lance la recherche, et WerZatSong cherche chaque chanson de quatre façons au maximum. Ce qu'il trouve est enregistré dans des fichiers texte sur l'ordinateur et peut aussi être publié dans un salon Discord.
 
 | Recherche | Comment elle cherche | Il faut |
 |---|---|---|
@@ -39,7 +39,8 @@ WerZatSong sert aux enregistrements dont le titre et l'artiste ne sont pas connu
 | **MusicBrainz** | En ligne, dans la base de données d'AcoustID et de MusicBrainz | Une clé AcoustID gratuite |
 | **Shazam** | En ligne, avec Shazam, via shazamio, un client non officiel de Shazam | Rien de plus |
 
-On peut lancer une seule recherche ou plusieurs ensemble. Audfprint fonctionne entièrement sur l'ordinateur, tandis que les trois autres envoient les enregistrements, ou les empreintes qui en sont tirées, à ces services en ligne. WerZatSong fonctionne sous Windows, macOS et Linux, en anglais, français, italien et portugais.
+On peut utiliser un seul mode de recherche ou plusieurs à la fois. Audfprint fonctionne entièrement sur l'ordinateur, tandis que les trois autres envoient les enregistrements aux services en ligne listés ci-dessus.
+WerZatSong fonctionne sous Windows, macOS et Linux, en anglais, français, italien et portugais.
 
 ---
 
@@ -100,7 +101,7 @@ On peut lancer une seule recherche ou plusieurs ensemble. Audfprint fonctionne e
 
 ### 1. Installer les programmes dont WerZatSong a besoin
 
-WerZatSong a besoin de ces programmes gratuits. Rust et les build tools C++ passent en premier: certains paquets Python sont compilés sur l'ordinateur pendant leur installation, et sans ces deux-là, `pip install` à l'étape 2 s'arrête avec des erreurs.
+WerZatSong a besoin de ces programmes gratuits. Rust et les Build Tools C++ passent en premier: certains paquets Python sont compilés sur l'ordinateur pendant leur installation, et sans ces deux-là, `pip install` à l'étape 2 s'arrête avec des erreurs.
 
 | Programme | À quoi il sert |
 |---|---|
@@ -120,9 +121,9 @@ winget install Python.Python.3.13
 winget install Gyan.FFmpeg
 ```
 
-La deuxième commande installe les build tools C++ avec **"Développement Desktop en C++"** et prend un moment. Redémarrer l'ordinateur une fois les cinq terminées.
+La deuxième commande installe les Build Tools C++ avec **"Développement Desktop en C++"** et prend un moment. Redémarrer l'ordinateur une fois les cinq terminées.
 
-Sous **macOS**, la première commande installe les build tools C++ (une fenêtre demande de confirmer, et la deuxième commande se tape une fois l'installation terminée), et avec [Homebrew,](https://brew.sh) la deuxième installe le reste:
+Sous **macOS**, la première commande installe les Build Tools C++ (une fenêtre demande de confirmer, et la deuxième commande se tape une fois l'installation terminée), et avec [Homebrew,](https://brew.sh) la deuxième installe le reste:
 
 ```
 xcode-select --install
@@ -152,7 +153,7 @@ Les versions plus anciennes des distributions peuvent encore fournir un Node.js 
 
 <br>
 
-**Rust et les build tools C++.** L'installateur de Rust se trouve sur [rust-lang.org.](https://www.rust-lang.org/tools/install) Sous Windows, les build tools C++ sont les [Build Tools pour Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 ou plus récents: cocher **"Développement Desktop en C++"** dans l'installateur et redémarrer l'ordinateur. Sous macOS, `xcode-select --install` dans le Terminal les installe, et sous Linux le gestionnaire de paquets, comme dans le tableau ci-dessus.
+**Rust et les Build Tools C++.** L'installateur de Rust se trouve sur [rust-lang.org.](https://www.rust-lang.org/tools/install) Sous Windows, les Build Tools C++ sont les [Build Tools pour Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 ou plus récents: cocher **"Développement Desktop en C++"** dans l'installateur et redémarrer l'ordinateur. Sous macOS, `xcode-select --install` dans le Terminal les installe, et sous Linux le gestionnaire de paquets, comme dans le tableau ci-dessus.
 
 **Windows.** Télécharger chaque programme depuis les liens ci-dessus. Dans l'installateur de Python, cocher **"Add python.exe to PATH"** sur le premier écran. FFmpeg arrive sous forme de fichier ZIP sans installateur: le décompresser dans un endroit définitif (par exemple `C:\ffmpeg`) et ajouter son dossier `bin` au PATH:
 
@@ -205,9 +206,9 @@ C'est en général l'un de ces cas:
 
 ![L'erreur quand Rust manque](../images/rust-error.png)
 
-**Une erreur qui mentionne un compilateur C ou C++, de Microsoft Visual C++ ou des build tools.** Les build tools C++ de l'[étape 1](#1-installer-les-programmes-dont-werzatsong-a-besoin) manquent. Les installer comme indiqué là-bas, redémarrer l'ordinateur sous Windows, et relancer les commandes `pip install`.
+**Une erreur qui mentionne un compilateur C ou C++, de Microsoft Visual C++ ou des Build Tools.** Les Build Tools C++ de l'[étape 1](#1-installer-les-programmes-dont-werzatsong-a-besoin) manquent. Les installer comme indiqué là-bas, redémarrer l'ordinateur sous Windows, et relancer les commandes `pip install`.
 
-![L'erreur quand les build tools C++ manquent](../images/shazam-error.png)
+![L'erreur quand les Build Tools C++ manquent](../images/shazam-error.png)
 
 **Une erreur qui mentionne isal.** isal sert seulement à charger plus vite les fichiers de la base de données dans Audfprint, et WerZatSong fonctionne sans: mettre un `#` devant `isal` dans `requirements.txt` et relancer `pip install -r requirements.txt`.
 
@@ -251,7 +252,7 @@ La première recherche prépare WerZatSong. Taper **une** de ces commandes, selo
 
 **Pour utiliser WerZatSong sans le webhook Discord non plus, ajouter `--no-discord` à la commande choisie: l'URL du webhook n'est pas demandée, et les résultats sont enregistrés seulement dans le dossier `logs`.**
 
-WerZatSong crée les dossiers dont il a besoin (`input`, `database`, `logs` et quelques dossiers de travail) et son [fichier des réglages,](#le-fichier-des-réglages-env) puis demande ce dont la commande a besoin. Le clic droit colle dans l'Invite de commandes, **Cmd+V** dans le Terminal de macOS et **Ctrl+Maj+V** dans la plupart des terminaux Linux. Ce qui est collé et ne convient pas est signalé et redemandé, et WerZatSong indique aussi l'option qui permet de s'en passer. Le webhook n'est enregistré qu'après la publication d'un message de bienvenue avec lui, et la clé Audiotag seulement après qu'Audiotag l'a acceptée. Ensuite WerZatSong s'arrête, car il n'y a encore rien à rechercher: les dossiers `database` et `input` sont encore vides.
+WerZatSong crée les dossiers dont il a besoin (`input`, `database`, `logs` et quelques dossiers de travail) et son [fichier des réglages,](#le-fichier-des-réglages-env) puis demande ce dont la commande a besoin. **Ctrl+V** ou le clic droit colle dans l'Invite de commandes, **Cmd+V** dans le Terminal de macOS et **Ctrl+Maj+V** dans la plupart des terminaux Linux. Ce qui est collé et ne convient pas est signalé et redemandé, et WerZatSong indique aussi l'option qui permet de s'en passer. Le webhook n'est enregistré qu'après la publication d'un message de bienvenue avec lui, et la clé Audiotag seulement après qu'Audiotag l'a acceptée. Ensuite WerZatSong s'arrête, car il n'y a encore rien à rechercher: les dossiers `database` et `input` sont encore vides.
 
 ![Le premier lancement, qui demande le webhook et les clés](../images/setup.png)
 
@@ -452,14 +453,16 @@ Les clés qui échouent, ou qu'Audiotag n'accepte pas, sont traitées comme déc
 
 ### La recherche avec Shazam
 
-Shazam peut répondre à une seule partie d'une chanson avec une correspondance assurée pour la mauvaise chanson, donc WerZatSong lui envoie jusqu'à 5 parties de 12 secondes réparties sur la chanson, du milieu vers les bords. Une chanson compte comme trouvée quand deux parties donnent la même chanson à des endroits qui concordent, ou, pour une chanson trop courte pour deux parties, quand sa seule partie la donne. Une chanson trouvée par une seule partie va dans le fichier de résultats mais n'est pas publiée. Quand aucune des 3 premières parties ne trouve rien, la chanson est prise pour une que Shazam ne connaît pas.
+Shazam peut répondre à une seule partie d'une chanson avec une correspondance assurée pour la mauvaise chanson, donc WerZatSong lui envoie jusqu'à 5 parties de 12 secondes réparties sur la chanson, du milieu vers les bords. Une chanson compte comme trouvée quand deux parties donnent la même chanson à des endroits qui concordent, ou, pour une chanson trop courte pour deux parties, quand sa seule partie la donne. Une chanson trouvée par une seule partie va dans le fichier de résultats mais n'est pas publiée. Quand aucune des 5 premières parties ne trouve rien, la chanson est prise pour une que Shazam ne connaît pas.
+
+Shazam limite les recherches quand il reçoit plus de quelques parties rapprochées, donc WerZatSong lui envoie au plus 3 parties en 60 secondes, à au moins 2 secondes d'intervalle, en comptant les chansons et les exécutions juste avant, et l'annonce avant chaque attente de plus de 5 secondes.
 
 <details>
 <summary><b>Quand Shazam limite les recherches ou ne répond pas</b></summary>
 
 <br>
 
-Quand Shazam limite les recherches depuis l'ordinateur (HTTP 429), ou ne répond pas dans les 30 secondes, WerZatSong attend et redemande la même partie, après des pauses de 60, 120 et 300 secondes, et l'annonce avant chaque pause. Après la première limite, les parties partent vers Shazam à 20 secondes d'intervalle pour le reste de l'exécution, 10 secondes de plus après chaque nouvelle limite, jusqu'à 60. S'il échoue encore après la dernière, la chanson n'a pas de résultat et la recherche Shazam s'arrête pour le reste de l'exécution, tandis que les autres recherches continuent.
+Quand Shazam limite les recherches depuis l'ordinateur (HTTP 429), ou ne répond pas dans les 30 secondes, WerZatSong attend et redemande la même partie, après des pauses de 60, 120 et 300 secondes, et l'annonce avant chaque pause. Chaque limite ajoute 30 secondes à ces 60 pour le reste de l'exécution, jusqu'à 180. S'il échoue encore après la dernière, la chanson n'a pas de résultat et la recherche Shazam s'arrête pour le reste de l'exécution, tandis que les autres recherches continuent.
 
 </details>
 

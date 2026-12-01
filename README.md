@@ -11,13 +11,13 @@
 ![Code size](https://img.shields.io/github/languages/code-size/Nel80s/WerZatSong?style=flat-square)
 [![Open issues](https://img.shields.io/github/issues/Nel80s/WerZatSong?style=flat-square&label=open%20issues)](https://github.com/Nel80s/WerZatSong/issues)
 
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-required-000000?style=flat-square&logo=rust&logoColor=white)
-![C++ build tools](https://img.shields.io/badge/C%2B%2B%20build%20tools-required-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![C++ Build Tools](https://img.shields.io/badge/C%2B%2B%20build%20tools-required-00599C?style=flat-square&logo=cplusplus&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FFmpeg](https://img.shields.io/badge/FFmpeg-required-007808?style=flat-square&logo=ffmpeg&logoColor=white)
-![Results in Discord](https://img.shields.io/badge/results-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)
+![Results on Discord](https://img.shields.io/badge/results-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)
 ![Languages](https://img.shields.io/badge/languages-EN%20%7C%20FR%20%7C%20IT%20%7C%20PT-555555?style=flat-square)
 
 **English** · [Français](localizations/README_FRA.md) · [Italiano](localizations/README_ITA.md) · [Português](localizations/README_POR.md)
@@ -30,7 +30,7 @@
 
 ---
 
-WerZatSong is for recordings whose title and artist aren't known. The recordings go into a folder, one command starts the search, and WerZatSong looks for each song in up to four ways. What it finds is saved as text files on the computer and can also be posted to a Discord channel.
+**WerZatSong** is for recordings whose title and artist aren't known. The recordings go into a folder, one command starts the search, and WerZatSong looks for each song in up to four ways. What it finds is saved as text files on the computer and can also be posted to a Discord channel.
 
 | Search | How it searches | Needs |
 |---|---|---|
@@ -39,7 +39,8 @@ WerZatSong is for recordings whose title and artist aren't known. The recordings
 | **MusicBrainz** | Online, in the AcoustID and MusicBrainz database | A free AcoustID key |
 | **Shazam** | Online, with Shazam, through shazamio, an unofficial Shazam client | Nothing extra |
 
-One search can run on its own, or several together. Audfprint runs entirely on the computer, while the other three send the recordings, or fingerprints made from them, to those online services. WerZatSong works on Windows, macOS and Linux, in English, French, Italian and Portuguese.
+Searches can be done with one or multiple search modes combined. Audfprint runs entirely on the computer, while the other three send the recordings to the online services listed above.
+WerZatSong works on Windows, macOS and Linux, in English, French, Italian and Portuguese.
 
 ---
 
@@ -251,7 +252,7 @@ The first search sets WerZatSong up. Type **one** of these commands, depending o
 
 **To use WerZatSong without the Discord webhook either, add `--no-discord` to the chosen command: the webhook URL isn't asked for, and the results are saved only in the `logs` folder.**
 
-WerZatSong creates the folders it needs (`input`, `database`, `logs` and a few working folders) and its [settings file,](#the-settings-file-env) then asks for what the command needs. Right-click pastes in Command Prompt, **Cmd+V** in the macOS Terminal and **Ctrl+Shift+V** in most Linux terminals. Anything pasted that isn't right gets pointed out and asked again, and WerZatSong also names the option that runs without it. The webhook is saved only after a welcome message has been posted with it, and the Audiotag key only after Audiotag has accepted it. Then WerZatSong stops, since there is nothing to search yet: the `database` and `input` folders are still empty.
+WerZatSong creates the folders it needs (`input`, `database`, `logs` and a few working folders) and its [settings file,](#the-settings-file-env) then asks for what the command needs. **Ctrl+V** or right-click pastes in Command Prompt, **Cmd+V** in the macOS Terminal and **Ctrl+Shift+V** in most Linux terminals. Anything pasted that isn't right gets pointed out and asked again, and WerZatSong also names the option that runs without it. The webhook is saved only after a welcome message has been posted with it, and the Audiotag key only after Audiotag has accepted it. Then WerZatSong stops, since there is nothing to search yet: the `database` and `input` folders are still empty.
 
 ![The first start, asking for the webhook and keys](images/setup.png)
 
@@ -452,14 +453,16 @@ Keys that fail, or that Audiotag doesn't accept, are handled as described in [Se
 
 ### The Shazam search
 
-Shazam can answer a single part of a song with a confident match for the wrong song, so WerZatSong sends it up to 5 parts of 12 seconds spread over the song, from the middle outwards. A song counts as found when two parts give the same song at places in it that line up, or, for a song too short for two parts, when its one part does. A song found by only one part goes in the result file but isn't posted. When none of the first 3 parts matches anything, the song is taken as one Shazam doesn't know.
+Shazam can answer a single part of a song with a confident match for the wrong song, so WerZatSong sends it up to 5 parts of 12 seconds spread over the song, from the middle outwards. A song counts as found when two parts give the same song at places in it that line up, or, for a song too short for two parts, when its one part does. A song found by only one part goes in the result file but isn't posted. When none of the first 5 parts matches anything, the song is taken as one Shazam doesn't know.
+
+Shazam limits the searches when it gets more than a few parts close together, so WerZatSong sends it at most 3 parts in any 60 seconds, at least 2 seconds apart, counting the songs and runs just before, and says so before each wait longer than 5 seconds.
 
 <details>
 <summary><b>When Shazam limits the searches or doesn't answer</b></summary>
 
 <br>
 
-When Shazam limits the searches from the computer (HTTP 429), or gives no answer within 30 seconds, WerZatSong waits and asks about the same part again, after pauses of 60, 120 and 300 seconds, and says so before each pause. After the first limit, the parts go to Shazam 20 seconds apart for the rest of the run, 10 seconds more after each further limit, up to 60. If it still fails after the last one, the song gets no result and the Shazam search stops for the rest of the run, while the other searches carry on.
+When Shazam limits the searches from the computer (HTTP 429), or gives no answer within 30 seconds, WerZatSong waits and asks about the same part again, after pauses of 60, 120 and 300 seconds, and says so before each pause. Each limit adds 30 seconds to those 60 for the rest of the run, up to 180. If it still fails after the last one, the song gets no result and the Shazam search stops for the rest of the run, while the other searches carry on.
 
 </details>
 

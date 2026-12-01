@@ -54,7 +54,8 @@ const consts = {
     // WerZatSong's own "database" folder, or any other folder, for example
     // 'D:/pklz', '/Volumes/Drive/pklz' or '~/pklz' (write / between folders).
     DATABASE_FOLDER: 'database',
-    // The fingerprint caches, kept from one search to the next.
+    // The fingerprint caches and the times of the last parts sent to Shazam,
+    // kept from one search to the next.
     CACHE_FOLDER: join(ROOT_PATH, 'cache'),
     INPUT_FOLDER: join(ROOT_PATH, 'input'),
     LOGS_FOLDER: join(ROOT_PATH, 'logs'),
@@ -72,7 +73,8 @@ const consts = {
     MUSICBRAINZ_SCRIPT: join(ROOT_PATH, 'scripts', 'musicbrainz.js'),
     PKLZS_FILE: join(ROOT_PATH, 'temp', '_pklzs.txt'),
     RESULTS_FILE: join(ROOT_PATH, 'temp', '_results.json'),
-    SHAZAM_SCRIPT: join(ROOT_PATH, 'scripts', 'shazam.py')
+    SHAZAM_SCRIPT: join(ROOT_PATH, 'scripts', 'shazam.py'),
+    SHAZAM_SENT_FILE: join(ROOT_PATH, 'cache', 'shazam-sent.json')
 }
 
 // fpcalc makes the fingerprints MusicBrainz mode searches with. WerZatSong

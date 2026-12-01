@@ -30,6 +30,10 @@ const INVALID_KEY = 4
 // searched any further.
 const REQUEST_ERRORS = new Set([1, 2, 3, 7, 8, 9, 10, 11, 16, 18])
 const GIVE_UP_AFTER = 3
+// A search makes one lookup for each fingerprint at each duration, so it can
+// take minutes: before the first lookup it announces how many it makes at
+// most, and every PROGRESS_SECONDS how many are done.
+const PROGRESS_SECONDS = 30
 
 const { argv } = yargs(hideBin(process.argv))
 
@@ -98,6 +102,11 @@ const announce = entry => process.stdout.write(`${JSON.stringify(entry)}\n`)
  * cannot answer the same lookup, the song is not searched any further and the
  * next one starts with the first key.
  *
+ * Lines werzatsong.js shows as they come: plan, before the first lookup, with
+ * how many lookups the search makes at most; progress, every PROGRESS_SECONDS,
+ * with how many are done and about how many seconds the rest takes at the
+ * pace so far; dropped and switched, about the keys.
+ *
  * What werzatsong.js reads, as the last line of JSON: searches, lookups of one
  * fingerprint at one duration; failed, those that got no answer; requests,
  * everything sent, the lookups sent again too; keysUsed, the keys that sent
@@ -116,6 +125,16 @@ async function main(){
     const summary = { searches: 0, requests: 0, failed: 0, lastError: null, matches: [], belowMinimum: [], keysUsed: [], dropped: [], noKeysLeft: false, cutShort: null, keyIndex: 0 }
     try {
         const { fingerprints } = JSON.parse(readFileSync(fingerprintsFile))
+        const durations = []
+        for(let seconds = minDuration; seconds < maxDuration; seconds += DURATION_STEP)
+            durations.push(seconds)
+        const offsets = Object.keys(fingerprints).map(Number)
+        const total = offsets.length * durations.length
+        if(total > 0)
+            announce({ plan: { searches: total, fingerprints: offsets.length, extension: Math.max(...offsets), durations: durations.length,
+                min: durations[0], max: durations[durations.length - 1], interval: INTERVAL_DELAY / 1000 } })
+        const startedAt = Date.now()
+        let progressAt = startedAt
         let wrongRequests = 0
         search:
         for(const [extension, fingerprint] of Object.entries(fingerprints)){
@@ -172,6 +191,11 @@ async function main(){
                     break
                 }
                 summary.searches += 1
+                if(Date.now() - progressAt >= PROGRESS_SECONDS * 1000 && summary.searches < total){
+                    progressAt = Date.now()
+                    const perSearch = (progressAt - startedAt) / summary.searches
+                    announce({ progress: { done: summary.searches, searches: total, left: Math.round((total - summary.searches) * perSearch / 1000) } })
+                }
                 if(answer.error){
                     summary.failed += 1
                     summary.lastError = answer.error

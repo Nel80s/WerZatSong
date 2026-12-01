@@ -3,6 +3,7 @@ import asyncio
 import io
 import json
 import sys
+import time
 import wave
 from datetime import datetime, timezone
 from importlib.metadata import version
@@ -22,27 +23,32 @@ WINDOW_SECONDS = 12
 MAX_WINDOWS = 5
 ALIGN_SECONDS = 3
 ALIGN_SHARE = 0.03
-GIVE_UP_AFTER = 3
+GIVE_UP_AFTER = 5
 # No limit on the skew (shazamio's max_skew): a tape or radio rip that runs a
 # little fast or slow is still the same song, and a right answer can be skewed
 # too.
 PAUSE_SECONDS = 2
 MAX_RETRY_SECONDS = 5
 WINDOW_TIMEOUT_SECONDS = 30
-# When Shazam limits the searches (HTTP 429) or gives no answer within
+# Shazam answers about 3 windows sent close together and then limits the
+# searches (HTTP 429) for a minute or so, while windows 20 seconds apart get
+# through. So at most BURST windows go to Shazam in any SPAN_SECONDS, at least
+# PAUSE_SECONDS apart, counting the songs and runs just before: the times of
+# the last windows sent are kept in the file of --sent. A wait longer than
+# ANNOUNCE_SECONDS is announced before it starts.
+BURST = 3
+SPAN_SECONDS = 60
+ANNOUNCE_SECONDS = 5
+# When Shazam still limits the searches (HTTP 429) or gives no answer within
 # WINDOW_TIMEOUT_SECONDS, the same window is asked again after each of these
 # pauses, in seconds. Still nothing after the last one: Shazam stops for the
-# rest of the run, since every later song would wait just as long. Shazam
-# lets a few windows through quickly and then answers 429 until about a minute
-# has gone by, so a shorter first pause mostly gets another 429.
+# rest of the run, since every later song would wait just as long. Each HTTP
+# 429 also makes the span SPAN_STEP_SECONDS longer, up to MAX_SPAN_SECONDS,
+# for the rest of the run: werzatsong.js passes it on from one song to the
+# next with --span.
 PAUSES = [60, 120, 300]
-# The time between two windows, which werzatsong.js keeps from one song to
-# the next with --gap: PAUSE_SECONDS until Shazam first limits the searches,
-# then LIMITED_GAP_SECONDS, and GAP_STEP_SECONDS more after each further
-# limit, up to MAX_GAP_SECONDS. Windows spaced like this rarely get a 429.
-LIMITED_GAP_SECONDS = 20
-GAP_STEP_SECONDS = 10
-MAX_GAP_SECONDS = 60
+SPAN_STEP_SECONDS = 30
+MAX_SPAN_SECONDS = 180
 MINIMUM_SHAZAMIO = (0, 9, 0)
 TOO_OLD_EXIT = 3
 
@@ -96,33 +102,79 @@ def log_line(log, entry):
         pass
 
 
-def wider(gap):
-    # The time between two windows after one more HTTP 429.
-    return LIMITED_GAP_SECONDS if gap < LIMITED_GAP_SECONDS else min(MAX_GAP_SECONDS, gap + GAP_STEP_SECONDS)
+def load_sent(path):
+    # The times of the last windows sent to Shazam, oldest first. A file that
+    # is missing or can't be read counts as no window sent.
+    try:
+        with open(path, encoding='utf-8') as source:
+            times = json.load(source).get('sent', [])
+        return sorted(float(at) for at in times if isinstance(at, (int, float)))[-BURST:]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+
+
+def note_sent(pace):
+    # Called as each window goes to Shazam. A file that can't be written never
+    # stops a search.
+    pace['sent'] = (pace['sent'] + [time.time()])[-BURST:]
+    if not pace['file']:
+        return
+    try:
+        with open(pace['file'], 'w', encoding='utf-8') as out:
+            json.dump({'sent': pace['sent']}, out)
+    except OSError:
+        pass
+
+
+async def wait_turn(pace, at):
+    # Waits until one more window may go to Shazam: PAUSE_SECONDS after the
+    # last one, and SPAN_SECONDS (or the longer span after an HTTP 429) after
+    # the window BURST windows back. A time ahead of the clock counts as now.
+    now = time.time()
+    sent = [min(sent_at, now) for sent_at in pace['sent']]
+    ready = now
+    if sent:
+        ready = max(ready, sent[-1] + PAUSE_SECONDS)
+    if len(sent) >= BURST:
+        ready = max(ready, sent[-BURST] + pace['span'])
+    wait = ready - now
+    if wait <= 0:
+        return
+    if wait > ANNOUNCE_SECONDS:
+        announce({'wait': round(wait), 'at': at, 'burst': BURST, 'span': pace['span']})
+    await asyncio.sleep(wait)
+
+
+def wider(span):
+    # The span after one more HTTP 429.
+    return min(MAX_SPAN_SECONDS, span + SPAN_STEP_SECONDS)
 
 
 async def recognize(shazam, piece, log, name, at, pace):
     from shazamio.exceptions import RateLimited
+    await wait_turn(pace, at)
     for index, pause in enumerate([*PAUSES, None]):
         try:
+            note_sent(pace)
             response = await asyncio.wait_for(shazam.recognize(piece), WINDOW_TIMEOUT_SECONDS)
             log_line(log, {'file': name, 'at': at, 'response': response})
             return response
         except RateLimited:
             reason = 'rate limited'
-            pace['gap'] = wider(pace['gap'])
-            log_line(log, {'file': name, 'at': at, 'error': 'rate limited (HTTP 429)', 'pause': pause, 'gap': pace['gap']})
+            pace['span'] = wider(pace['span'])
+            log_line(log, {'file': name, 'at': at, 'error': 'rate limited (HTTP 429)', 'pause': pause, 'span': pace['span']})
         except asyncio.TimeoutError:
             reason = 'no answer'
             log_line(log, {'file': name, 'at': at, 'error': f'no answer within {WINDOW_TIMEOUT_SECONDS} seconds', 'pause': pause})
         if pause is None:
             raise Blocked(reason)
         announce({'pause': pause, 'reason': reason, 'next': PAUSES[index + 1:], 'at': at, 'timeout': WINDOW_TIMEOUT_SECONDS,
-                  'gap': pace['gap'] if reason == 'rate limited' else None})
+                  'burst': BURST, 'span': pace['span'] if reason == 'rate limited' else None})
+        # The pause is the wait before the same window goes again.
         await asyncio.sleep(pause)
 
 
-async def main(path, log, name, gap):
+async def main(path, log, name, span, sent):
     from aiohttp_retry import ExponentialRetry
     from shazamio import Shazam
     from shazamio.client import HTTPClient
@@ -131,7 +183,7 @@ async def main(path, log, name, gap):
     tried = []
     count = 1
     stopped = None
-    pace = {'gap': min(MAX_GAP_SECONDS, max(PAUSE_SECONDS, gap))}
+    pace = {'span': min(MAX_SPAN_SECONDS, max(SPAN_SECONDS, span)), 'file': sent, 'sent': load_sent(sent) if sent else []}
     # A few quick retries when Shazam's server fails. HTTP 429 is left out, so
     # it reaches recognize() and gets a longer wait there.
     client = HTTPClient(retry_options=ExponentialRetry(attempts=4, max_timeout=10, statuses={500, 502, 503, 504}))
@@ -139,8 +191,6 @@ async def main(path, log, name, gap):
         for count, at, piece in windows(path):
             if not found and len(tried) >= GIVE_UP_AFTER:
                 break
-            if tried:
-                await asyncio.sleep(pace['gap'])
             try:
                 response = await recognize(shazam, piece, log, name, at, pace)
             except Blocked as blocked:
@@ -179,7 +229,7 @@ async def main(path, log, name, gap):
     # searches, or still gave no answer, after every pause, so the windows
     # after it were not tried. That is not a song Shazam doesn't know.
     answer = {'song': None, 'link': None, 'at': [], 'tried': len(tried), 'confirmed': False, 'skew': None, 'windows': tried,
-              'stopped': stopped, 'waited': sum(PAUSES), 'timeout': WINDOW_TIMEOUT_SECONDS, 'gap': pace['gap']}
+              'stopped': stopped, 'waited': sum(PAUSES), 'timeout': WINDOW_TIMEOUT_SECONDS, 'span': pace['span']}
     if best:
         skews = best.pop('skews')
         best.pop('shifts')
@@ -199,10 +249,11 @@ if __name__ == '__main__':
     parser.add_argument('file', type=str)
     parser.add_argument('--log', type=str, default=None, help='file that gets every answer from Shazam, one JSON object per line')
     parser.add_argument('--name', type=str, default=None, help='name of the song in the log')
-    parser.add_argument('--gap', type=float, default=PAUSE_SECONDS, help='seconds between two windows, as the songs before this one left it')
+    parser.add_argument('--span', type=float, default=SPAN_SECONDS, help=f'seconds in which at most {BURST} windows go to Shazam, as the songs before this one left it')
+    parser.add_argument('--sent', type=str, default=None, help='file that keeps the times of the last windows sent to Shazam, from one song and one run to the next')
     args = parser.parse_args()
     installed = version('shazamio')
     if tuple(int(part) for part in installed.split('.')[:3] if part.isdigit()) < MINIMUM_SHAZAMIO:
         print(installed, file=sys.stderr)
         sys.exit(TOO_OLD_EXIT)
-    asyncio.run(main(args.file, args.log, args.name or args.file, args.gap))
+    asyncio.run(main(args.file, args.log, args.name or args.file, args.span, args.sent))
