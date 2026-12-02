@@ -16,14 +16,26 @@ from importlib.metadata import version
 # within ALIGN_SECONDS plus ALIGN_SHARE of the distance between them (a tape
 # that runs a little fast or slow drifts). Shazam can answer a single window
 # with a confident match for the wrong song, and two windows rarely agree on
-# the same wrong song at places that line up. A song none of the first
+# the same wrong song at places that line up. A song too short for two
+# windows side by side (under 24 seconds) can't have two windows that share
+# no audio, so one window is enough there. A song none of the first
 # GIVE_UP_AFTER windows matches is taken as one Shazam doesn't know, to keep
 # the requests down: Shazam limits how many it answers.
 WINDOW_SECONDS = 12
-MAX_WINDOWS = 5
 ALIGN_SECONDS = 3
 ALIGN_SHARE = 0.03
-GIVE_UP_AFTER = 5
+# MAX_WINDOWS and GIVE_UP_AFTER come from the length of the song, unless
+# --max-windows and --give-up-after set them (see limits_for). By default the
+# windows cover the whole song: one for every WINDOW_SECONDS, and one more for
+# a last stretch shorter than that, up to MAX_WINDOWS_CAP (6 minutes). Spread
+# evenly over the song, they overlap when its length is not a multiple of
+# WINDOW_SECONDS. GIVE_UP_AFTER is worked out the same way for
+# 2 * WINDOW_SECONDS, which makes it half of the windows of a song up to 6
+# minutes, rounded up, at least GIVE_UP_AFTER_MIN (every window of a song up
+# to a minute) and at most GIVE_UP_AFTER_CAP.
+MAX_WINDOWS_CAP = 30
+GIVE_UP_AFTER_MIN = 5
+GIVE_UP_AFTER_CAP = 15
 # No limit on the skew (shazamio's max_skew): a tape or radio rip that runs a
 # little fast or slow is still the same song, and a right answer can be skewed
 # too.
@@ -53,12 +65,30 @@ MINIMUM_SHAZAMIO = (0, 9, 0)
 TOO_OLD_EXIT = 3
 
 
-def windows(path):
+def audio_length(path):
+    # The length of the song in frames, and the frames in a second.
+    with wave.open(path, 'rb') as audio:
+        return audio.getnframes(), audio.getframerate()
+
+
+def limits_for(frames, rate):
+    # The default MAX_WINDOWS and GIVE_UP_AFTER for a song of this length.
+    # Counted in frames, so that a song of exactly 24 seconds gets 2 windows,
+    # never 3 from a rounding error.
+    window = WINDOW_SECONDS * rate
+    covering = max(1, -(-frames // window))
+    halves = max(1, -(-frames // (2 * window)))
+    return min(MAX_WINDOWS_CAP, covering), min(GIVE_UP_AFTER_CAP, max(GIVE_UP_AFTER_MIN, halves))
+
+
+def windows(path, max_windows):
     with wave.open(path, 'rb') as audio:
         rate = audio.getframerate()
         frames = audio.getnframes()
         size = min(frames, WINDOW_SECONDS * rate)
-        count = max(1, min(MAX_WINDOWS, frames // max(1, size)))
+        # Enough windows to cover the whole song, at most max_windows. A song
+        # shorter than a window is one window.
+        count = max(1, min(max_windows, -(-frames // max(1, size))))
         starts = []
         for index in range(count):
             center = (index + 0.5) * frames / count
@@ -174,22 +204,27 @@ async def recognize(shazam, piece, log, name, at, pace):
         await asyncio.sleep(pause)
 
 
-async def main(path, log, name, span, sent):
+async def main(path, log, name, span, sent, max_windows, give_up_after):
     from aiohttp_retry import ExponentialRetry
     from shazamio import Shazam
     from shazamio.client import HTTPClient
+    frames, rate = audio_length(path)
+    default_max, default_give_up = limits_for(frames, rate)
+    max_windows = max_windows or default_max
+    give_up_after = give_up_after or default_give_up
+    # No room for two windows side by side: one window is enough.
+    alone = frames < 2 * WINDOW_SECONDS * rate
     found = {}
     best = None
     tried = []
-    count = 1
     stopped = None
     pace = {'span': min(MAX_SPAN_SECONDS, max(SPAN_SECONDS, span)), 'file': sent, 'sent': load_sent(sent) if sent else []}
     # A few quick retries when Shazam's server fails. HTTP 429 is left out, so
     # it reaches recognize() and gets a longer wait there.
     client = HTTPClient(retry_options=ExponentialRetry(attempts=4, max_timeout=10, statuses={500, 502, 503, 504}))
     async with Shazam(http_client=client) as shazam:
-        for count, at, piece in windows(path):
-            if not found and len(tried) >= GIVE_UP_AFTER:
+        for count, at, piece in windows(path, max_windows):
+            if not found and len(tried) >= give_up_after:
                 break
             try:
                 response = await recognize(shazam, piece, log, name, at, pace)
@@ -217,8 +252,9 @@ async def main(path, log, name, span, sent):
             song['shifts'].append(shift)
             if isinstance(skew, (int, float)):
                 song['skews'].append(skew)
-            # A song with only one window is confirmed by that window.
-            if count == 1:
+            # A song too short for two windows side by side is confirmed by
+            # one window.
+            if alone:
                 song['confirmed'] = True
             if best is None or (song['confirmed'], len(song['at'])) > (best['confirmed'], len(best['at'])):
                 best = song
@@ -228,8 +264,11 @@ async def main(path, log, name, span, sent):
     # stopped: 'rate limited' or 'no answer' when Shazam still limited the
     # searches, or still gave no answer, after every pause, so the windows
     # after it were not tried. That is not a song Shazam doesn't know.
+    # seconds, max_windows and give_up_after: the length of the song and the
+    # limits it was searched with, for the log.
     answer = {'song': None, 'link': None, 'at': [], 'tried': len(tried), 'confirmed': False, 'skew': None, 'windows': tried,
-              'stopped': stopped, 'waited': sum(PAUSES), 'timeout': WINDOW_TIMEOUT_SECONDS, 'span': pace['span']}
+              'stopped': stopped, 'waited': sum(PAUSES), 'timeout': WINDOW_TIMEOUT_SECONDS, 'span': pace['span'],
+              'seconds': round(frames / rate, 1) if rate else 0, 'max_windows': max_windows, 'give_up_after': give_up_after}
     if best:
         skews = best.pop('skews')
         best.pop('shifts')
@@ -238,6 +277,17 @@ async def main(path, log, name, span, sent):
         # fraction (0.01 is 1%), for the log.
         answer['skew'] = round(sum(skews) / len(skews), 4) if skews else None
     print(json.dumps(answer, ensure_ascii=False))
+
+
+def at_least_one(text):
+    # A whole number of windows, 1 or more.
+    try:
+        number = int(text)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f'{text!r} is not a whole number of 1 or more')
+    return number
 
 
 if __name__ == '__main__':
@@ -251,9 +301,11 @@ if __name__ == '__main__':
     parser.add_argument('--name', type=str, default=None, help='name of the song in the log')
     parser.add_argument('--span', type=float, default=SPAN_SECONDS, help=f'seconds in which at most {BURST} windows go to Shazam, as the songs before this one left it')
     parser.add_argument('--sent', type=str, default=None, help='file that keeps the times of the last windows sent to Shazam, from one song and one run to the next')
+    parser.add_argument('--max-windows', type=at_least_one, default=None, help='the most windows tried (MAX_WINDOWS), instead of enough to cover the song, at most 30')
+    parser.add_argument('--give-up-after', type=at_least_one, default=None, help='how many windows with no match at all make the song one Shazam does not know (GIVE_UP_AFTER), instead of one for every 24 seconds of the song and one more for a shorter last stretch, at least 5 and at most 15')
     args = parser.parse_args()
     installed = version('shazamio')
     if tuple(int(part) for part in installed.split('.')[:3] if part.isdigit()) < MINIMUM_SHAZAMIO:
         print(installed, file=sys.stderr)
         sys.exit(TOO_OLD_EXIT)
-    asyncio.run(main(args.file, args.log, args.name or args.file, args.span, args.sent))
+    asyncio.run(main(args.file, args.log, args.name or args.file, args.span, args.sent, args.max_windows, args.give_up_after))
