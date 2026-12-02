@@ -337,7 +337,7 @@ I messaggi nel terminale, `--help`, le domande della configurazione, i file dei 
 
 Per usare una lingua ogni volta, scriverla nel [file delle impostazioni](#il-file-delle-impostazioni-env) come `LANGUAGE=Italiano` o `LANGUAGE=it`. `--language` decide comunque per la ricerca in cui compare.
 
-Per tradurre WerZatSong in un'altra lingua, o per migliorare una traduzione, vedere [**TRANSLATION_GUIDE.md.**](../TRANSLATION_GUIDE.md) Un nuovo file di traduzione funziona appena si trova nella cartella `localizations`.
+Per tradurre WerZatSong in un'altra lingua, o per migliorare una traduzione, vedere [**TRANSLATION_GUIDE.md.**](TRANSLATION_GUIDE.md) Un nuovo file di traduzione funziona appena si trova nella cartella `localizations`.
 
 ### Eseguire senza webhook o senza una chiave API
 
@@ -646,13 +646,14 @@ Le opzioni vanno dopo `node werzatsong.js`. `node werzatsong.js --help` (o `-h`)
 | `--input <cartella>` | Cerca le canzoni di un'altra cartella, ad esempio `--input "D:/registrazioni"` o `--input ~/Musica/sconosciute`. Un percorso relativo parte dalla cartella in cui si scrive il comando. | `INPUT_FOLDER` nel file `.env`, altrimenti `input` |
 | `--move-searched [parole] [cartella]` | Alla fine della ricerca, sposta i file che hanno ricevuto una risposta dalle ricerche scelte con `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` o `with-shazam`, in quella cartella oppure in una nuova cartella dentro `searched` nella cartella di input (vedere [Spostare i file cercati](#spostare-i-file-cercati)). | i file aspettano Audfprint, oppure ogni ricerca quando il comando non ha `--audfprint` |
 | `--language <lingua>`, `-l` | La lingua di tutto quello che WerZatSong mostra e scrive (vedere [Lingue](#lingue)). | `LANGUAGE` nel file `.env`, altrimenti inglese |
-| `--no-discord [all \| keep-match \| keep-nomatch]` | Non pubblica niente su Discord, o solo alcuni messaggi (vedere [Eseguire senza webhook o senza una chiave API](#eseguire-senza-webhook-o-senza-una-chiave-api)). | |
-| `--no-prompt` | Non si ferma mai a chiedere niente. | |
-| `--webhook-link <link>` | Pubblica su questo webhook i messaggi su Discord di questa esecuzione, senza salvarlo (vedere [Webhook, nome e immagine](#webhook-nome-e-immagine)). | `WEBHOOK_URL` nel file `.env` |
-| `--webhook-name <nome>` | Il nome con cui vengono pubblicati i messaggi su Discord di questa esecuzione, da 1 a 80 caratteri. | `WEBHOOK_NAME` nel file `.env`, altrimenti WerZatSong |
-| `--webhook-avatar <link>` | L'immagine accanto ai messaggi su Discord di questa esecuzione, come link a un'immagine sui server di Discord. | `WEBHOOK_AVATAR` nel file `.env`, altrimenti quella di WerZatSong |
-| `--check` | Controlla la configurazione senza cercare (vedere [Primo avvio](#4-primo-avvio)). | |
+| `--no-prompt` | WerZatSong non si ferma mai a chiedere niente: non vengono chieste chiavi API o webhook mancanti. | |
+| `--check` | Controlla la configurazione (vedere [Primo avvio](#4-primo-avvio)). | |
 | `--update`, `-u` | Aggiorna WerZatSong (vedere [Aggiornare WerZatSong](#aggiornare-werzatsong)). | |
+| **Discord** | | |
+| `--no-discord [all \| keep-match \| keep-nomatch]` | Non pubblica niente su Discord, o, se specificato, solo alcuni messaggi (vedere [Eseguire senza webhook o senza una chiave API](#eseguire-senza-webhook-o-senza-una-chiave-api)). | |
+| `--webhook-link <link>` | Pubblica con questo webhook i messaggi su Discord, solo per un'esecuzione (vedere [Webhook, nome e immagine](#webhook-nome-e-immagine)). | `WEBHOOK_URL` nel file `.env` |
+| `--webhook-name <nome>` | Il nome con cui vengono pubblicati i messaggi su Discord, solo per un'esecuzione, da 1 a 80 caratteri. | `WEBHOOK_NAME` nel file `.env`, altrimenti WerZatSong |
+| `--webhook-avatar <link>` | L'immagine accanto ai messaggi invati su Discord, solo per un'esecuzione, da prendere da un link di Discord. | `WEBHOOK_AVATAR` nel file `.env`, altrimenti quella di WerZatSong |
 | **Audfprint** | | |
 | `--folders` | Elenca le cartelle del database accettate da `--folder`, ognuna con il numero di file PKLZ che la sua ricerca esamina. | |
 | `--folder <cartella>` | Cerca solo in una cartella dentro `database`, ad esempio `--folder "indie-rock"`. Il percorso si scrive a partire dalla cartella `database` (`--folder "generi/indie-rock"`, con `/` o `\`), oppure basta il nome quando una sola cartella lo ha. Maiuscole e minuscole non contano. | tutto il database |
@@ -887,7 +888,7 @@ La ricerca con MusicBrainz crea i suoi fingerprint con `libs/fpcalc/fpcalc_macos
 
 Sviluppato da **Nel** con contributi di **Numerophobe,** **AzureBlast** e **Mystic65.**
 
-Rinnovato da **some random account,** con un miglioramento di Audfprint a cura di **EierkuchenHD.**
+Rifatto da **some random account** e **EierkuchenHD.**
 
 Traduzione in italiano a cura di **some random account.**
 

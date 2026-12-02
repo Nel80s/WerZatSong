@@ -1,8 +1,8 @@
 # Adding a New Language to WerZatSong
 
-WerZatSong is available in English, French, Italian and Portuguese (Brazilian), and any other language can be added. This guide covers everything involved in translating WerZatSong into another language. A finished translation can be sent as a pull request (or as an issue with the files attached), and it can then be added for everyone.
+WerZatSong is currently available in English, French, Italian and Portuguese (Brazilian), and any other language can be added. This guide covers everything involved in translating WerZatSong into another language. A finished translation can be sent as a pull request (or as an issue with the files attached), and it can then be added for everyone.
 
-WerZatSong's text lives in two places: one file per language in the `localizations` folder, which holds everything the program shows and writes, and the READMEs.
+WerZatSong's text lives in two places: one `console_strings` file per language, which holds everything the program shows and writes, and the READMEs, all in the `localizations` folder.
 
 This guide uses **Esperanto** as the example. For another language, write its name the way it's written in that language wherever the guide says `Esperanto`, and use its short code wherever the guide says `eo`. For Spanish, that would be `Español` and `es`.
 

@@ -337,7 +337,7 @@ Les messages du terminal, `--help`, les questions de la configuration, les fichi
 
 Pour utiliser une langue à chaque fois, l'écrire dans le [fichier des réglages](#le-fichier-des-réglages-env) sous la forme `LANGUAGE=Français` ou `LANGUAGE=fr`. `--language` décide quand même pour la recherche où il figure.
 
-Pour traduire WerZatSong dans une autre langue, ou pour améliorer une traduction, voir [**TRANSLATION_GUIDE.md.**](../TRANSLATION_GUIDE.md) Un nouveau fichier de traduction fonctionne dès qu'il se trouve dans le dossier `localizations`.
+Pour traduire WerZatSong dans une autre langue, ou pour améliorer une traduction, voir [**TRANSLATION_GUIDE.md.**](TRANSLATION_GUIDE.md) Un nouveau fichier de traduction fonctionne dès qu'il se trouve dans le dossier `localizations`.
 
 ### Lancer sans webhook ou sans clé API
 
@@ -646,13 +646,14 @@ Les options se placent après `node werzatsong.js`. `node werzatsong.js --help` 
 | `--input <dossier>` | Recherche les chansons d'un autre dossier, par exemple `--input "D:/enregistrements"` ou `--input ~/Musique/inconnues`. Un chemin relatif part du dossier où la commande est tapée. | `INPUT_FOLDER` dans `.env`, sinon `input` |
 | `--move-searched [mots] [dossier]` | À la fin de la recherche, déplace les fichiers qui ont reçu une réponse des recherches choisies avec `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` ou `with-shazam`, dans ce dossier ou dans un nouveau dossier dans `searched` à l'intérieur du dossier d'entrée (voir [Déplacer les fichiers recherchés](#déplacer-les-fichiers-recherchés)). | les fichiers attendent Audfprint, ou chaque recherche quand la commande n'a pas `--audfprint` |
 | `--language <langue>`, `-l` | La langue de tout ce que WerZatSong affiche et écrit (voir [Langues](#langues)). | `LANGUAGE` dans `.env`, sinon anglais |
-| `--no-discord [all \| keep-match \| keep-nomatch]` | Ne publie rien sur Discord, ou seulement certains messages (voir [Lancer sans webhook ou sans clé API](#lancer-sans-webhook-ou-sans-clé-api)). | |
 | `--no-prompt` | Ne s'arrête jamais pour demander quoi que ce soit. | |
+| `--check` | Vérifie la configuration sans rechercher (voir [Premier lancement](#4-premier-lancement)). | |
+| `--update`, `-u` | Met à jour WerZatSong (voir [Mettre à jour WerZatSong](#mettre-à-jour-werzatsong)). | |
+| **Discord** | | |
+| `--no-discord [all \| keep-match \| keep-nomatch]` | Ne publie rien sur Discord, ou seulement certains messages (voir [Lancer sans webhook ou sans clé API](#lancer-sans-webhook-ou-sans-clé-api)). | |
 | `--webhook-link <lien>` | Publie les messages Discord de ce lancement sur ce webhook, qui n'est pas enregistré (voir [Webhook, nom et image](#webhook-nom-et-image)). | `WEBHOOK_URL` dans `.env` |
 | `--webhook-name <nom>` | Le nom sous lequel les messages Discord de ce lancement sont publiés, de 1 à 80 caractères. | `WEBHOOK_NAME` dans `.env`, sinon WerZatSong |
 | `--webhook-avatar <lien>` | L'image à côté des messages Discord de ce lancement, sous forme de lien vers une image sur les serveurs de Discord. | `WEBHOOK_AVATAR` dans `.env`, sinon celle de WerZatSong |
-| `--check` | Vérifie la configuration sans rechercher (voir [Premier lancement](#4-premier-lancement)). | |
-| `--update`, `-u` | Met à jour WerZatSong (voir [Mettre à jour WerZatSong](#mettre-à-jour-werzatsong)). | |
 | **Audfprint** | | |
 | `--folders` | Liste les dossiers de la base de données acceptés par `--folder`, chacun avec le nombre de fichiers PKLZ que parcourt sa recherche. | |
 | `--folder <dossier>` | Cherche seulement dans un dossier de `database`, par exemple `--folder "indie-rock"`. Son chemin s'écrit à partir du dossier `database` (`--folder "genres/indie-rock"`, avec `/` ou `\`), ou simplement son nom quand un seul dossier le porte. Les majuscules et les minuscules ne comptent pas. | toute la base de données |
@@ -887,7 +888,7 @@ La recherche avec MusicBrainz crée ses empreintes avec `libs/fpcalc/fpcalc_maco
 
 Développé par **Nel** avec la contribution de **Numerophobe,** **AzureBlast** et **Mystic65.**
 
-Retravaillé par **some random account,** avec un moteur Audfprint plus rapide conçu par **EierkuchenHD.**
+Retravaillé par **some random account** et **EierkuchenHD.**
 
 Traduction en français par **jacktorrance_overlook.**
 

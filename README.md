@@ -337,7 +337,7 @@ The terminal messages, `--help`, the setup questions, the result files and the D
 
 To use a language every time, write it in the [settings file](#the-settings-file-env) as `LANGUAGE=Italiano` or `LANGUAGE=it`. `--language` still decides for the run it's in.
 
-To translate WerZatSong into another language, or to improve a translation, see [**TRANSLATION_GUIDE.md.**](TRANSLATION_GUIDE.md) A new translation file works as soon as it's in the `localizations` folder.
+To translate WerZatSong into another language, or to improve a translation, see [**TRANSLATION_GUIDE.md.**](localizations/TRANSLATION_GUIDE.md) A new translation file works as soon as it's in the `localizations` folder.
 
 ### Running without a webhook or an API key
 
@@ -646,13 +646,14 @@ Options go after `node werzatsong.js`. `node werzatsong.js --help` (or `-h`) lis
 | `--input <folder>` | Searches the songs of another folder, for example `--input "D:/recordings"` or `--input ~/Music/unknown`. A relative path starts from the folder the command is typed in. | `INPUT_FOLDER` in `.env`, otherwise `input` |
 | `--move-searched [words] [folder]` | When the search ends, moves the files that got an answer from the searches chosen with `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` or `with-shazam`, into that folder or into a new folder inside `searched` in the input folder (see [Moving the searched files](#moving-the-searched-files)). | the files wait for Audfprint, or for every search when the command has no `--audfprint` |
 | `--language <language>`, `-l` | The language of everything WerZatSong shows and writes (see [Languages](#languages)). | `LANGUAGE` in `.env`, otherwise English |
-| `--no-discord [all \| keep-match \| keep-nomatch]` | Posts nothing on Discord, or only some of the messages (see [Running without a webhook or an API key](#running-without-a-webhook-or-an-api-key)). | |
 | `--no-prompt` | Never stops to ask anything. | |
+| `--check` | Checks the setup (see [First start](#4-first-start)). | |
+| `--update`, `-u` | Updates WerZatSong (see [Updating WerZatSong](#updating-werzatsong)). | |
+| **Discord** | | |
+| `--no-discord [all \| keep-match \| keep-nomatch]` | Posts nothing on Discord, or, if specified, only some of the messages (see [Running without a webhook or an API key](#running-without-a-webhook-or-an-api-key)). | |
 | `--webhook-link <link>` | Posts the Discord messages of this run to this webhook, which isn't saved (see [Webhook, name and picture](#webhook-name-and-picture)). | `WEBHOOK_URL` in `.env` |
 | `--webhook-name <name>` | The name the Discord messages of this run are posted under, from 1 to 80 characters. | `WEBHOOK_NAME` in `.env`, otherwise WerZatSong |
 | `--webhook-avatar <link>` | The picture next to the Discord messages of this run, as a link to an image on Discord's servers. | `WEBHOOK_AVATAR` in `.env`, otherwise WerZatSong's own |
-| `--check` | Checks the setup without searching (see [First start](#4-first-start)). | |
-| `--update`, `-u` | Updates WerZatSong (see [Updating WerZatSong](#updating-werzatsong)). | |
 | **Audfprint** | | |
 | `--folders` | Lists the folders of the database that `--folder` takes, each with the number of PKLZ files a search of it goes through. | |
 | `--folder <folder>` | Searches only one folder inside `database`, for example `--folder "indie-rock"`. Its path is written from the `database` folder (`--folder "genres/indie-rock"`, with `/` or `\`), or just its name when only one folder has it. Upper and lower case don't matter. | the whole database |
@@ -887,7 +888,7 @@ The MusicBrainz search makes its fingerprints with `libs/fpcalc/fpcalc_macos`, a
 
 Developed by **Nel** with contributions from **Numerophobe,** **AzureBlast** and **Mystic65.**
 
-Reworked by **some random account,** with a faster Audfprint engine by **EierkuchenHD.**
+Reworked by **some random account** and **EierkuchenHD.**
 
 ---
 

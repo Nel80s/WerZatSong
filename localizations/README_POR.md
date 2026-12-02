@@ -337,7 +337,7 @@ As mensagens do terminal, o `--help`, as perguntas da configuração, os arquivo
 
 Para usar um idioma sempre, escrever no [arquivo de configurações](#o-arquivo-de-configurações-env) `LANGUAGE=Português` ou `LANGUAGE=pt`. O `--language` continua decidindo na busca em que aparece.
 
-Para traduzir o WerZatSong para outro idioma, ou para melhorar uma tradução, ver o [**TRANSLATION_GUIDE.md.**](../TRANSLATION_GUIDE.md) Um arquivo de tradução novo funciona assim que é colocado na pasta `localizations`.
+Para traduzir o WerZatSong para outro idioma, ou para melhorar uma tradução, ver o [**TRANSLATION_GUIDE.md.**](TRANSLATION_GUIDE.md) Um arquivo de tradução novo funciona assim que é colocado na pasta `localizations`.
 
 ### Rodar sem webhook ou sem uma chave de API
 
@@ -646,13 +646,14 @@ As opções vão depois de `node werzatsong.js`. `node werzatsong.js --help` (ou
 | `--input <pasta>` | Busca as músicas de outra pasta, por exemplo `--input "D:/gravacoes"` ou `--input ~/Musicas/desconhecidas`. Um caminho relativo parte da pasta em que o comando é digitado. | `INPUT_FOLDER` no `.env`, senão `input` |
 | `--move-searched [palavras] [pasta]` | Quando a busca termina, move os arquivos que receberam uma resposta das buscas escolhidas com `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` ou `with-shazam`, para essa pasta ou para uma pasta nova dentro de `searched` na pasta de entrada (ver [Mover os arquivos buscados](#mover-os-arquivos-buscados)). | os arquivos esperam o Audfprint, ou cada busca quando o comando não tem `--audfprint` |
 | `--language <idioma>`, `-l` | O idioma de tudo o que o WerZatSong mostra e escreve (ver [Idiomas](#idiomas)). | `LANGUAGE` no `.env`, senão inglês |
-| `--no-discord [all \| keep-match \| keep-nomatch]` | Não publica nada no Discord, ou só algumas mensagens (ver [Rodar sem webhook ou sem uma chave de API](#rodar-sem-webhook-ou-sem-uma-chave-de-api)). | |
 | `--no-prompt` | Nunca para para perguntar nada. | |
+| `--check` | Verifica a configuração sem buscar (ver [Primeira execução](#4-primeira-execução)). | |
+| `--update`, `-u` | Atualiza o WerZatSong (ver [Atualizar o WerZatSong](#atualizar-o-werzatsong)). | |
+| **Discord** | | |
+| `--no-discord [all \| keep-match \| keep-nomatch]` | Não publica nada no Discord, ou só algumas mensagens (ver [Rodar sem webhook ou sem uma chave de API](#rodar-sem-webhook-ou-sem-uma-chave-de-api)). | |
 | `--webhook-link <link>` | Publica as mensagens do Discord desta execução neste webhook, que não é salvo (ver [Webhook, nome e imagem](#webhook-nome-e-imagem)). | `WEBHOOK_URL` no `.env` |
 | `--webhook-name <nome>` | O nome com que as mensagens do Discord desta execução são publicadas, de 1 a 80 caracteres. | `WEBHOOK_NAME` no `.env`, senão WerZatSong |
 | `--webhook-avatar <link>` | A imagem ao lado das mensagens do Discord desta execução, como link para uma imagem nos servidores do Discord. | `WEBHOOK_AVATAR` no `.env`, senão a do WerZatSong |
-| `--check` | Verifica a configuração sem buscar (ver [Primeira execução](#4-primeira-execução)). | |
-| `--update`, `-u` | Atualiza o WerZatSong (ver [Atualizar o WerZatSong](#atualizar-o-werzatsong)). | |
 | **Audfprint** | | |
 | `--folders` | Lista as pastas do banco de dados aceitas por `--folder`, cada uma com o número de arquivos PKLZ que a busca dela percorre. | |
 | `--folder <pasta>` | Busca só em uma pasta dentro de `database`, por exemplo `--folder "indie-rock"`. O caminho dela é escrito a partir da pasta `database` (`--folder "generos/indie-rock"`, com `/` ou `\`), ou só o nome quando apenas uma pasta tem esse nome. Maiúsculas e minúsculas não importam. | o banco de dados inteiro |
@@ -887,7 +888,7 @@ A busca com o MusicBrainz cria as impressões digitais com o `libs/fpcalc/fpcalc
 
 Desenvolvido por **Nel** com contribuições de **Numerophobe,** **AzureBlast** e **Mystic65.**
 
-Reformulado por **some random account,** com um motor do Audfprint mais rápido feito por **EierkuchenHD.**
+Reformulado por **some random account** e **EierkuchenHD.**
 
 Tradução para o português brasileiro: **(W.I.P.)**
 
