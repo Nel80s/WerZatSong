@@ -25,6 +25,8 @@ except:
 import audfprint_analyze
 import audio_read
 import stft
+# LOCAL ADDITION: messages in WerZatSong's language, see wzs_i18n.py
+import wzs_i18n
 
 
 def process_info():
@@ -127,9 +129,9 @@ class Matcher(object):
             hits is a matrix as returned by hash_table.get_hits()
             with rows of consisting of [id dtime hash otime] """
         allids = hits[:, 0]
-        # LOCAL MODIFICATION (2026-11-11, scan speed): the ids
-        # present are read off the counts instead of np.unique() sorting or
-        # hashing every hit a second time. Same two arrays: the ids in
+        # LOCAL MODIFICATION (scan speed): the ids present are read off the
+        # counts instead of np.unique() sorting or hashing every hit a second
+        # time. Same two arrays: the ids in
         # ascending order with the hits' own dtype, and their counts.
         # Re-apply this if audfprint is ever updated from upstream.
         allcounts = np.bincount(allids)
@@ -248,15 +250,15 @@ class Matcher(object):
     def _approx_match_counts(self, hits, ids, rawcounts):
         """ Quick and slightly inaccurate routine to count time-aligned hits.
 
-        LOCAL MODIFICATION (2026-11-11, scan speed). Same rows as
-        _approx_match_counts_by_time() below, which is the routine as it was
+        LOCAL MODIFICATION (scan speed). Same rows as
+        _approx_match_counts_by_time() below, which is the upstream routine
         and still does the work when the time range is wanted
         (--find-time-range needs the hits in time order). Without it, the
         order of the hits changes nothing: each id's skew histogram is all
-        that is read. So the hits are no longer sorted by time and copied,
-        and the histogram of an id is no longer rebuilt by scanning every hit
-        for it (twice): one sort of (id, skew) pairs gives the bins of every
-        id, and each id the loop reaches is cut out of that. Only hits of the
+        that is read. So, unlike upstream, the hits are not sorted by time
+        and copied, and the histogram of an id is not rebuilt by scanning
+        every hit for it (twice): one sort of (id, skew) pairs gives the bins
+        of every id, and each id the loop reaches is cut out of that. Only hits of the
         ids to check take part. The rows, their order and their values are
         the same.
         Re-apply this if audfprint is ever updated from upstream.
@@ -380,8 +382,8 @@ class Matcher(object):
         # whose fullest (id, skew) bin holds threshcount hits or fewer leaves
         # it on the first check without a row: keep_local_maxes() never raises
         # a bin. Finding those ids with one sort over all hits gives the same
-        # rows in the same order, in a fraction of the time (on a table of
-        # many short tracks this loop took several seconds per shard).
+        # rows in the same order, in a fraction of the time on a table of
+        # many short tracks.
         # Re-apply this if audfprint is ever updated from upstream.
         span = int(alltimes.max()) + 1
         idskew, idskew_counts = np.unique(allids.astype(np.int64) * span + alltimes,
@@ -484,9 +486,9 @@ class Matcher(object):
                 numberstring = "#%d" % number
             else:
                 numberstring = ""
-            print(time.ctime(), "Analyzed", numberstring, filename, "of",
-                  ('%.3f' % durd), "s "
-                                   "to", len(q_hashes), "hashes")
+            print(time.ctime(), wzs_i18n.t('py_analyzed', 'Analyzed {number} {file} of {seconds} s to {count} hashes',
+                                           number=numberstring, file=filename,
+                                           seconds='%.3f' % durd, count=len(q_hashes)))
         # Run query
         rslts = self.match_hashes(ht, q_hashes)
         # Post filtering

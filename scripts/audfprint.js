@@ -4,15 +4,11 @@
  * a time by a Python matcher it keeps running (libs/audfprint/match_server.py,
  * the same code as `audfprint.py match`).
  *
- * A shard that cannot be matched - a corrupt or truncated .pklz, a MemoryError,
- * a shard deleted mid-run - is reported and skipped; it never takes the run
- * down with it. Previously a failed match rejected inside the worker, the
- * rejection went unhandled, the worker died with the rest of its chunk, and the
- * primary waited forever for shards that would never report. A single corrupt
- * shard could hang a whole run that way.
+ * A shard that cannot be matched (a corrupt or truncated .pklz, a MemoryError,
+ * a shard deleted mid-run) is reported and skipped; it never takes the run
+ * down with it, and the primary never waits for a shard that cannot report.
  *
- * As in the original version of this script (only the ~2, ~3 names below are
- * new):
+ * Scheduling and temp files:
  *   - scheduling is round-robin: shard i goes to worker i % threads, in order;
  *   - a shard being matched has a temp/<shard>.match.txt, created before its
  *     match starts and deleted once its results are folded in (the 2nd, 3rd ...
@@ -29,7 +25,7 @@
  * to do). Both JSON files are written a few thousand entries per line (see
  * utils/bigjson.js), _results.json only when the search starts and ends.
  *
- * Load speed (2026-11-11): checksums are verified once.
+ * Load speed: checksums are verified once.
  * Every .pklz is a gzip file, and verifying its CRC32 costs about a quarter
  * of loading it. The matcher reports each file whose checksum it verified
  * (size and modification time, read from the open file), the primary keeps
@@ -39,11 +35,11 @@
  * every length are still checked). A file is verified again when it changes
  * and anyway every CHECKSUM_REVERIFY_DAYS days, give or take half, so that not
  * all files come due at once. VERIFY_CHECKSUMS=always (environment or .env)
- * verifies every file on every search, as before.
+ * verifies every file on every search.
  *
- * Read ahead (2026-11-11): with each shard a worker
- * tells its matcher which shard it will ask for next, and the matcher reads
- * that file while it matches the current one (libs/audfprint/match_server.py).
+ * Read ahead: with each shard a worker tells its matcher which shard it will
+ * ask for next, and the matcher reads that file while it matches the current
+ * one (libs/audfprint/match_server.py).
  *
  * --timeout <seconds>: a shard whose matcher has not answered by then is
  * reported as failed and its matcher stopped (the next shard starts a new one),
@@ -60,8 +56,10 @@ const { hideBin } = require('yargs/helpers')
 const yargs = require('yargs/yargs')
 const { readObjectLines, writeObjectLines } = require('../utils/bigjson')
 const consts = require('../utils/consts')
+const { t } = require('../utils/i18n')
 
-dotenv.config()
+// WerZatSong's own .env, wherever it is started from.
+dotenv.config({ path: consts.ENV_FILE })
 
 const { argv } = yargs(hideBin(process.argv))
 
@@ -71,25 +69,24 @@ const CHECKPOINT_VERSION = 1
 const RESULTS_FLUSH_MS = 60_000 // keep the checkpoint roughly current without rewriting it per shard
 const STDERR_TAIL_BYTES = 4096
 // Between a minute and a day. Node's timers hold at most 2^31 - 1 ms (24.8
-// days) and fire at once when given more, which failed every shard on the spot.
+// days) and fire at once when given more, which would fail every shard at once.
 const SHARD_TIMEOUT_MS = Math.min(Math.max(60, Number(argv.timeout) || 900), 24 * 60 * 60) * 1000
 
 const MATCH_SUFFIX = '.match.txt'
 
 // Verified checksums: see the header.
-const VERIFIED_FILE = join(consts.INPUT_FOLDER, '..', 'cache', 'pklz-verified.json')
+const VERIFIED_FILE = join(consts.CACHE_FOLDER, 'pklz-verified.json')
 const VERIFIED_VERSION = 1
 const CHECKSUM_REVERIFY_DAYS = 30
 const VERIFY_ALWAYS = String(process.env.VERIFY_CHECKSUMS || '').trim().toLowerCase() === 'always'
 
 // The temp file each shard's matches are collected in. A file name can turn up
-// in several database folders - copies, or different files that happen to share
-// a name - and when two of them shared one temp file and were matched at the
-// same time, the first to finish was folded in and deleted while the other was
-// still writing to it: the rest of that shard's matches were lost without a
-// word. So the first shard with a name keeps "<name>.match.txt" as before, and
-// the n-th gets "<name>~n.match.txt". Counted without case, as NTFS compares
-// names.
+// in several database folders (copies, or different files that happen to share
+// a name). If two of them shared one temp file and were matched at the same
+// time, the first to finish would be folded in and deleted while the other was
+// still writing to it, and the rest of that shard's matches would be lost. So
+// the first shard with a name gets "<name>.match.txt" and the n-th gets
+// "<name>~n.match.txt". Counted without case, as NTFS compares names.
 function assignMatchFiles(fingerprints){
     const seen = new Map()
     return fingerprints.map(fingerprint => {
@@ -113,11 +110,10 @@ function splitCommand(command){
  * Worker side
  *
  * Each worker keeps one Python matcher running and hands it one shard at a
- * time. It used to start `audfprint.py match` for every shard, and Python's
- * start-up and imports (numpy, scipy, joblib) took about 2.8 s each time -
- * hours of CPU time over the tens of thousands of shards of a big search.
- * The matcher runs the command line's own code, so what it writes for a
- * shard is what `audfprint.py match` printed for it. If it dies, only the
+ * time, so Python's start-up and imports (numpy, scipy, joblib) happen once
+ * per matcher instead of once per shard. The matcher runs the command line's
+ * own code, so what it writes for a shard is what `audfprint.py match` prints
+ * for it. If it dies, only the
  * shard it was on is lost and the next shard starts a new one; every
  * SHARDS_PER_MATCHER shards it is replaced anyway, so nothing it holds can
  * build up over a long run.
@@ -146,8 +142,8 @@ function startMatcher(){
     }
     const { exe, preArgs } = splitCommand(process.env.PYTHON_COMMAND)
     try {
-        // Argument array, no shell. The options of the former per-shard
-        // `audfprint.py match` call; --dbase comes with each request.
+        // Argument array, no shell. The same options as `audfprint.py match`;
+        // --dbase comes with each request.
         state.child = spawn(exe, [
             ...preArgs,
             MATCH_SERVER,
@@ -158,7 +154,7 @@ function startMatcher(){
         ], { windowsHide: true })
     }
     catch(error){
-        gone(`cannot start python: ${error.message}`)
+        gone(t('python_cannot_start', { error: error.message }))
         return state
     }
     const child = state.child
@@ -175,14 +171,14 @@ function startMatcher(){
         state.pending = null
         pending.resolve(reply.ok === true
             ? { ok: true, verified: reply.verified === true && Number.isSafeInteger(reply.size) && /^\d+$/.test(String(reply.mtime_ns)) ? [reply.size, String(reply.mtime_ns)] : null }
-            : { ok: false, error: reply.error || 'unknown error' })
+            : { ok: false, error: reply.error || t('unknown_error') })
     })
     child.stderr.on('data', chunk => {
         state.stderrTail = (state.stderrTail + chunk.toString()).slice(-STDERR_TAIL_BYTES)
     })
     child.stdin.on('error', () => { /* python is gone; 'close' reports it */ })
-    child.on('error', error => gone(`cannot start python: ${error.message}`))
-    child.on('close', code => gone(`python exited (code ${code})`))
+    child.on('error', error => gone(t('python_cannot_start', { error: error.message })))
+    child.on('close', code => gone(t('python_exited', { code })))
     return state
 }
 
@@ -194,7 +190,7 @@ function matchFingerprint({ fingerprint, matchFile, trusted }, next){
         // written fails this shard here. The matcher appends the shard's
         // output to it.
         try { closeSync(openSync(matchFile, 'a')) }
-        catch(error){ return resolve({ ok: false, error: `cannot write match output: ${error.message}` }) }
+        catch(error){ return resolve({ ok: false, error: t('match_output_unwritable', { error: error.message }) }) }
         if(matcher && matcher.served >= SHARDS_PER_MATCHER){
             matcher.child.stdin.end() // end of input: that python exits
             matcher = null
@@ -213,10 +209,10 @@ function matchFingerprint({ fingerprint, matchFile, trusted }, next){
             if(matcher === state)
                 matcher = null
             state.gone = true
-            state.reason = 'stopped after a timeout'
+            state.reason = t('matcher_stopped_timeout')
             try { state.child.kill() }
             catch { /* already gone */ }
-            resolve({ ok: false, error: `no result after ${Math.round(SHARD_TIMEOUT_MS / 60000)} min, its matcher was stopped` })
+            resolve({ ok: false, error: t('matcher_timeout', { minutes: Math.round(SHARD_TIMEOUT_MS / 60000) }) })
         }, SHARD_TIMEOUT_MS)
         state.pending = { fingerprint, resolve: result => { clearTimeout(timer); resolve(result) } }
         state.served += 1
@@ -230,6 +226,13 @@ function matchFingerprint({ fingerprint, matchFile, trusted }, next){
 }
 
 function runWorker(){
+    // A worker ends this way when the search is stopped (werzatsong.js gone
+    // with its primary). Its matcher would otherwise finish the database file
+    // it is on first, and write into temp/ after a new search had emptied it.
+    process.on('exit', () => {
+        try { matcher?.child?.kill() }
+        catch { /* already gone */ }
+    })
     process.on('message', async ({ tasks }) => {
         for(let index = 0; index < tasks.length; index++){
             const task = tasks[index]
@@ -249,7 +252,9 @@ function runWorker(){
  * Primary side
  * ------------------------------------------------------------------------ */
 
-async function readMatches(resultsFile, basenameFingerprint, into){
+// fingerprint: the database file's path, kept with each match (pklz_path) so
+// werzatsong.js can look up who made it.
+async function readMatches(resultsFile, basenameFingerprint, into, fingerprint){
     if(!existsSync(resultsFile))
         return
     let unreadable = 0
@@ -263,13 +268,14 @@ async function readMatches(resultsFile, basenameFingerprint, into){
         const uniqueKey = `${parsed.input_file}:${parsed.matched_file}:${basenameFingerprint}`
         const existing = into[uniqueKey]
         if(!existing)
-            into[uniqueKey] = { ...parsed, counter: 1 }
+            into[uniqueKey] = { ...parsed, counter: 1, pklz_path: fingerprint }
         else {
             if(parsed.common_hashes > existing.common_hashes){
                 existing.common_hashes = parsed.common_hashes
                 existing.total_hashes = parsed.total_hashes
                 existing.match_time = parsed.match_time
                 existing.rank_position = parsed.rank_position
+                existing.pklz_path = fingerprint
             }
             existing.counter += 1
         }
@@ -278,7 +284,7 @@ async function readMatches(resultsFile, basenameFingerprint, into){
     catch { /* already gone; nothing to fold in twice */ }
     if(unreadable > 0)
         // stderr, so the orchestrator shows it as a warning: matches were lost
-        console.error(`${unreadable} unreadable result line(s) from ${basenameFingerprint} were skipped`)
+        console.error(t('worker_unreadable_lines', { count: unreadable, file: basenameFingerprint }))
 }
 
 function sleepSync(ms){
@@ -287,8 +293,8 @@ function sleepSync(ms){
 
 // Written under a temporary name and renamed into place: a crash mid-write
 // leaves the previous file, never half of a new one. Windows refuses to replace
-// a file another program has open - Defender scanning it, an editor, a backup
-// tool - so the rename is retried for about two seconds before it gives up.
+// a file another program has open (Defender scanning it, an editor, a backup
+// tool), so the rename is retried for about two seconds before it gives up.
 function writeAtomically(path, text){
     replaceAtomically(path, partial => writeFileSync(partial, text, 'utf-8'))
 }
@@ -321,11 +327,11 @@ function readCheckpoint(path){
         const results = {}
         const checkpoint = readObjectLines(path, (key, value) => { results[key] = value }, { entriesKey: 'results' })
         if(checkpoint.version !== CHECKPOINT_VERSION || !Array.isArray(checkpoint.done))
-            throw new Error('not a checkpoint this version writes')
+            throw new Error(t('checkpoint_wrong_version'))
         return { ...checkpoint, results }
     }
     catch(error){
-        console.error(`Cannot resume from ${path}: ${error.message}`)
+        console.error(t('resume_from_failed', { file: path, error: error.message }))
         process.exit(1)
     }
 }
@@ -374,7 +380,7 @@ function runPrimary(){
             writeAtomically(VERIFIED_FILE, JSON.stringify({ version: VERIFIED_VERSION, files: verified }))
             verifiedDirty = false
         }
-        catch(error){ console.error(`Could not save the list of verified database files: ${error.message}`) }
+        catch(error){ console.error(t('verified_list_save_failed', { error: error.message })) }
     }
     const matchFiles = new Map(tasks.map(task => [task.fingerprint, task.matchFile]))
     const total = fingerprints.length
@@ -394,8 +400,8 @@ function runPrimary(){
     // Only ever called between two folds (from the fold chain or after it), so
     // the checkpoint's shard list and results always describe the same shards.
     // Both are written line by line (utils/bigjson.js): as one string, the
-    // results of a large search outgrow the longest string Node can hold (about
-    // 512 MB) and every save failed with "Invalid string length".
+    // results of a large search can outgrow the longest string Node can hold
+    // (about 512 MB), and the save would fail with "Invalid string length".
     const saveResults = () => replaceAtomically(consts.RESULTS_FILE, partial => writeObjectLines(partial, results))
     const saveCheckpoint = () => replaceAtomically(CHECKPOINT_FILE, partial =>
         writeObjectLines(partial, results, { head: { version: CHECKPOINT_VERSION, done }, entriesKey: 'results' }))
@@ -411,12 +417,11 @@ function runPrimary(){
         nextSave = Date.now() + 10 * (Date.now() - started)
     }
     // A save that fails costs that save, never the search: the next one tries
-    // again, and the end of the run tries harder. (An exception here used to
-    // reject the fold chain with nothing to catch it, and Node ended the whole
-    // matching stage.)
+    // again, and the end of the run tries harder. An exception here must not
+    // reject the fold chain, which nothing catches.
     const saveProgress = () => {
         try { writeResults() }
-        catch(error){ console.error(`Could not save the results so far, trying again later: ${error.message}`) }
+        catch(error){ console.error(t('results_save_retry', { error: error.message })) }
     }
 
     // Folding results in is serialised: each shard's file is read completely and
@@ -425,15 +430,15 @@ function runPrimary(){
     const fold = (fingerprint, error) => {
         const basenameFingerprint = basename(fingerprint)
         foldChain = foldChain
-            .then(() => readMatches(matchFiles.get(fingerprint), basenameFingerprint, results))
+            .then(() => readMatches(matchFiles.get(fingerprint), basenameFingerprint, results, fingerprint))
             .then(() => {
                 done.push({ fingerprint, error: error || null })
                 dirty = true
             })
             .catch(readError => {
                 // Part of its rows may be in: it must not be searched again on resume.
-                const reason = `its results could not be read: ${readError.message}`
-                console.error(`Could not read the results of ${basenameFingerprint}: ${readError.message}`)
+                const reason = t('shard_results_unreadable_reason', { error: readError.message })
+                console.error(t('shard_results_unreadable', { file: basenameFingerprint, error: readError.message }))
                 done.push({ fingerprint, error: error || reason })
                 if(!error)
                     failures.push({ fingerprint, error: reason })
@@ -460,7 +465,7 @@ function runPrimary(){
                 saved = true
             }
             catch(error){
-                console.error(`Could not save the results (attempt ${attempt} of 5): ${error.message}`)
+                console.error(t('results_save_attempt', { attempt, attempts: 5, error: error.message }))
                 if(attempt < 5)
                     await new Promise(resolve => setTimeout(resolve, 3000))
             }
@@ -469,12 +474,12 @@ function runPrimary(){
         // reported, and an older one still resumes correctly: worth a try, not
         // worth failing the run over.
         try { saveCheckpoint() }
-        catch(error){ console.error(`Could not update the checkpoint: ${error.message}`) }
+        catch(error){ console.error(t('checkpoint_update_failed', { error: error.message })) }
         saveVerified()
         if(failures.length > 0){
             try { writeAtomically(FAILED_FILE, failures.map(({ fingerprint, error }) => `${fingerprint}\t${error}`).join('\n') + '\n') }
-            catch(error){ console.error(`Could not write the list of unsearched files: ${error.message}`) }
-            console.error(`${failures.length} of ${wholeSearch} database file(s) could not be searched; listed in ${FAILED_FILE}`)
+            catch(error){ console.error(t('unsearched_list_failed', { error: error.message })) }
+            console.error(t('unsearched_summary', { count: failures.length, total: wholeSearch, file: FAILED_FILE }))
         }
         for(const worker of Object.values(cluster.workers))
             worker.kill()
@@ -484,7 +489,7 @@ function runPrimary(){
     const recordFailure = (fingerprint, error) => {
         failures.push({ fingerprint, error })
         // stderr, so the orchestrator surfaces it as a warning line
-        console.error(`(${finished}/${total}) Analysis FAILED for: ${basename(fingerprint)} - ${error}`)
+        console.error(t('analysis_failed', { completed: finished, total, file: basename(fingerprint), error }))
     }
 
     if(total === 0){
@@ -508,13 +513,13 @@ function runPrimary(){
                 return
             finished += 1
             const basenameFingerprint = basename(message.fingerprint)
-            const error = message.ok ? null : (message.error || 'unknown error')
+            const error = message.ok ? null : (message.error || t('unknown_error'))
             if(message.ok && Array.isArray(message.verified) && !VERIFY_ALWAYS){
                 verified[message.fingerprint] = [message.verified[0], message.verified[1], Date.now()]
                 verifiedDirty = true
             }
             if(message.ok)
-                console.log(`(${finished}/${total}) Analysis completed for: ${basenameFingerprint}`)
+                console.log(t('analysis_completed', { completed: finished, total, file: basenameFingerprint }))
             else
                 recordFailure(message.fingerprint, error)
             // Fold even a failed shard: whatever it printed before failing is still valid.
@@ -525,7 +530,7 @@ function runPrimary(){
         worker.on('exit', (code, signal) => {
             if(exiting || remaining.size === 0)
                 return
-            const reason = `worker exited unexpectedly (${signal || `code ${code}`})`
+            const reason = t('worker_exited_unexpectedly', { how: signal || t('worker_exit_code_how', { code }) })
             for(const fingerprint of remaining){
                 finished += 1
                 recordFailure(fingerprint, reason)

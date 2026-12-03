@@ -20,6 +20,12 @@ import zlib
 import numpy as np
 import scipy.io
 
+# LOCAL ADDITION: messages in WerZatSong's language, see wzs_i18n.py
+try:
+    import wzs_i18n
+except ImportError:
+    from . import wzs_i18n
+
 if sys.version_info[0] >= 3:
     # Python 3 specific definitions
     import pickle  # Py3
@@ -67,7 +73,8 @@ def _bitsfor(maxval):
         Raises a ValueError if the maxval is not a power of 2. """
     maxvalbits = int(round(math.log(maxval) / math.log(2)))
     if maxval != (1 << maxvalbits):
-        raise ValueError("maxval must be a power of 2, not %d" % maxval)
+        raise ValueError(wzs_i18n.t('py_maxval_power_of_two', 'maxval must be a power of 2, not {value}',
+                                    value='%d' % maxval))
     return maxvalbits
 
 
@@ -83,9 +90,10 @@ def _load_pklz_pickle(file_object, buffers=None):
                 return HashTable
             if (module, name) in _PKLZ_ALLOWED_GLOBALS:
                 return super().find_class(module, name)
-            raise pickle.UnpicklingError(
-                'refusing to load %s.%s from a database file: not part of an '
-                'audfprint hash table' % (module, name))
+            raise pickle.UnpicklingError(wzs_i18n.t(
+                'py_refusing_to_load',
+                'refusing to load {name} from a database file: not part of an audfprint hash table',
+                name='%s.%s' % (module, name)))
 
     if buffers is not None:
         return _PklzUnpickler(file_object, buffers=buffers,
@@ -95,62 +103,60 @@ def _load_pklz_pickle(file_object, buffers=None):
 
 # LOCAL MODIFICATION (not upstream audfprint).
 #
-# A search loads every database file, and loading one was
-# most of the time spent on it. gzip.open() has no readinto(), so pickle got
-# the ~420 MB table array as one bytes object and copied it into its own
-# buffer: every load held the table twice for a moment, in every worker. It
-# also checks a member's CRC32 and length only when something reads past the
-# member's end, and pickle stops at its last opcode, so a damaged file could
-# load as a damaged table. And load() added up the 2^20 bucket counts twice
-# with Python's sum(), one numpy scalar at a time.
+# A search loads every database file, and loading is most of the time it
+# takes. Upstream reads the file through gzip.open(), which has no
+# readinto(): pickle gets the ~420 MB table array as one bytes object and
+# copies it into its own buffer, so every load holds the table twice for a
+# moment, in every worker. gzip also checks a member's CRC32 and length only
+# when something reads past the member's end, and pickle stops at its last
+# opcode, so a damaged file can load as a damaged table. And upstream load()
+# adds up the 2^20 bucket counts twice with Python's sum(), one numpy scalar
+# at a time.
 #
-# Now zlib inflates the file straight into the buffer pickle reads into, a
+# Here zlib inflates the file straight into the buffer pickle reads into, a
 # quarter megabyte at a time, and checks every member's CRC32 and length;
 # after unpickling, load_pkl() has the rest of the file inflated and checked
 # too. A failed check raises, since it can mean damaged data as well as a
 # damaged checksum, and so does corrupt deflate data anywhere in the file. A
-# file that is empty, is not gzip or ends before the pickle does raises as
-# before. A file that is only cut short after the data, or has something
-# added after it, still loads, as it did when nothing read that far: if the
-# file ends before the trailer of its last member is complete, or a member
-# that checked out is followed by something that is neither zero padding nor
-# another member, the table is kept and one warning line goes to stderr.
-# load() sums with numpy.
+# file that is empty, is not gzip or ends before the pickle does raises, as
+# upstream. A file that is only cut short after the data, or has something
+# added after it, still loads, as it does upstream, where nothing reads that
+# far: if the file ends before the trailer of its last member is complete, or
+# a member that checked out is followed by something that is neither zero
+# padding nor another member, the table is kept and one warning line goes to
+# stderr. load() sums with numpy.
 #
-# Measured on six tables of 0.4 to 358 MB: identical tables and
-# output, 0.5 to 0.9 s less per load, peak memory down from about twice the
-# table to the table plus a few MB. Reading the whole file and inflating it in
-# one go (gzip.decompress() or zlib) was no faster and held the compressed
-# file, the inflated data and the table at the same time.
+# Measured against upstream on six tables of 0.4 to 358 MB: identical tables
+# and output, 0.5 to 0.9 s less per load, and a peak memory of the table plus
+# a few MB instead of about twice the table. Reading the whole file and
+# inflating it in one go (gzip.decompress() or zlib) is no faster and holds
+# the compressed file, the inflated data and the table at the same time.
 #
 # Re-apply this if audfprint is ever updated from upstream.
 _GZIP_READ_SIZE = 1 << 16
 _GZIP_INFLATE_SIZE = 1 << 18
 
-# LOCAL MODIFICATION (2026-11-11): the database file is opened with an 8 MiB
-# buffer, so the disk is read 8 MiB at a time while zlib is still fed the
-# 64 KiB pieces above from memory.
+# LOCAL MODIFICATION: the database file is opened with an 8 MiB buffer, so
+# the disk is read 8 MiB at a time while zlib is still fed the 64 KiB pieces
+# above from memory.
 #
 # When a scan reads at low I/O priority (on Windows a process inherits it
-# from the program that started it), every disk request took about 14 ms in
-# the measurements below, however small it was. 64 KiB requests came to about
-# 3.6 MiB/s per worker, so reading one ~30 MB file took longer than inflating
-# it, and adding workers made scans no faster. Measured under a running scan,
-# at low I/O priority: 64 KiB reads 3.6 MiB/s, 1 MiB 30, 4 MiB 87, 8 MiB 115;
-# a whole load went from 13.0 s to 2.9 s per file on average, same tables.
+# from the program that started it), every disk request has a fixed cost
+# however small it is, so small requests make reading a file slower than
+# inflating it. Larger requests pay that cost far fewer times.
 #
 # Feeding zlib the 8 MiB at once instead would not do: with a bounded output
 # size it copies its unconsumed input on every call, gigabytes per file.
 _DISK_READ_SIZE = 8 << 20
 
 
-# LOCAL MODIFICATION (2026-11-11, load speed), not upstream audfprint.
+# LOCAL MODIFICATION (load speed), not upstream audfprint.
 #
-# After the 8 MiB disk buffer a load was all CPU: about 1.35 s to inflate
-# the 404 MiB table, 0.6 s for zlib to CRC32 those 404 MiB again, and 0.15 s
-# of page faults for 404 MiB of fresh memory, for every database file of
-# every search. Two things a caller can now ask for;
-# without them everything loads exactly as before.
+# With the 8 MiB disk buffer a load is CPU-bound: inflating the table, the
+# CRC32 zlib computes over it, and the page faults of fresh memory for it,
+# for every database file of every search. Two things a caller can ask for
+# cut that down; without them everything loads the way upstream audfprint
+# loads it.
 #
 # 1. A file whose checksum this machine has verified before, and which has
 #    not changed since (same size and modification time, taken from the open
@@ -159,7 +165,7 @@ _DISK_READ_SIZE = 8 << 20
 #    bare deflate data inflated, which zlib does not checksum. Everything
 #    else is still checked: the deflate data has to be valid to its end, every
 #    member's length has to match its trailer, and what follows a member is
-#    judged as before. scripts/audfprint.js keeps the list of verified files
+#    judged the same way. scripts/audfprint.js keeps the list of verified files
 #    (cache/pklz-verified.json) and has each one verified again after about a
 #    month; VERIFY_CHECKSUMS=always in .env switches this off.
 #
@@ -176,7 +182,7 @@ _DISK_READ_SIZE = 8 << 20
 #    loaded this way is overwritten by the next load: never switch this on
 #    where two tables are held at once (merge, the command line).
 #
-# Tested: the tables and query results are the same as without them.
+# The tables and query results are the same as without them.
 # Re-apply this if audfprint is ever updated from upstream.
 last_load = {}   # size, mtime_ns and verified (bool) of the file load_pkl() read last
 _table_memory = {'on': False, 'buffer': None}
@@ -191,28 +197,24 @@ _PICKLE_NEXT_BUFFER = 0x97
 _PICKLE_LARGE = {0x42: 4, 0x58: 4, 0x8e: 8, 0x8d: 8}
 
 
-# LOCAL MODIFICATION (2026-11-12, isal), not upstream audfprint.
+# LOCAL MODIFICATION (isal), not upstream audfprint.
 #
-# Inflating was what was left of a load: stock zlib takes about 1.2 s for a
-# 404 MiB table (it copies a run of zeros byte by byte) and 0.5 s more to
-# CRC32 it. isal (python -m pip install isal; Intel's ISA-L) does both in
-# about 0.5 s. It is optional: where it is not installed, where FAST_INFLATE=off
-# is set in .env, or where it fails the check below, everything loads with
-# zlib exactly as before.
+# Inflating is the largest remaining part of a load: stock zlib copies a run
+# of zeros byte by byte and then computes the CRC32 separately. isal
+# (python -m pip install isal; Intel's ISA-L) does both faster. It is
+# optional: where it is not installed, where FAST_INFLATE=off is set in .env,
+# or where it fails the check below, everything loads with zlib.
 #
 # What isal may decide is kept as small as can be. It inflates the bare
 # deflate data; the CRC32 of what comes out has to match the member's trailer
 # and so does the length, on every load (so with isal a "trusted" file is
-# verified again all the same: that costs about 0.03 s). A load that ends in
-# any error or any warning, or that meets a gzip header with optional fields
-# other than the file name, is thrown away and done again by zlib with full
-# verification, so whether and how a file fails is still zlib's answer alone.
+# verified again all the same). A load that ends in any error or any
+# warning, or that meets a gzip header with optional fields other than the
+# file name, is thrown away and done again by zlib with full verification, so whether and how a file fails is still zlib's answer alone.
 # What isal hands over is therefore only ever data whose checksum and length
 # are the ones the file was written with.
 #
-# Measured on six real tables: same bytes; inflate + CRC32 in
-# 0.35 to 0.58 s against 1.7 to 2.1 s with zlib. Re-apply this if audfprint
-# is ever updated from upstream.
+# Re-apply this if audfprint is ever updated from upstream.
 _fast = {'checked': False, 'module': None}
 
 
@@ -402,11 +404,11 @@ def _read_pklz(name, trusted, memory, preloaded=None, fast=None):
         trusted: (size, mtime_ns) of the file when its checksum was last
         verified, or None. memory: _table_memory to load the table into the
         kept buffer, or None.
-        LOCAL MODIFICATION (2026-11-11, read ahead): preloaded is
+        LOCAL MODIFICATION (read ahead): preloaded is
         (the file's bytes, (size, mtime_ns) of the file they were read
         from), when the caller has read the file already (match_server.py
         reads the next file while it matches the current one), or None.
-        LOCAL MODIFICATION (2026-11-12, isal): fast is what _fast_inflate()
+        LOCAL MODIFICATION (isal): fast is what _fast_inflate()
         gave, or None for zlib. With it the checksum is verified whatever
         <trusted> says.
     """
@@ -440,6 +442,12 @@ def _read_pklz(name, trusted, memory, preloaded=None, fast=None):
                      verified=bool(verify and not warning),
                      inflate='zlib' if fast is None else 'isal')
     return temp, warning
+
+
+def _trailer_warning():
+    """ What a gzip member cut off before its trailer is reported as. """
+    return wzs_i18n.t('py_trailer_incomplete',
+                      'gzip trailer incomplete, checksum not verified')
 
 
 class _CheckedGzipReader(io.RawIOBase):
@@ -485,8 +493,7 @@ class _CheckedGzipReader(io.RawIOBase):
                     # As when zlib waits for the rest of a trailer.
                     self._early_end = (EOFError, 'Compressed file ended before '
                                        'the end-of-stream marker was reached')
-                    self._warning = ('gzip trailer incomplete, checksum not '
-                                     'verified')
+                    self._warning = _trailer_warning()
                     return False
                 if (self._fast is not None
                         and int.from_bytes(rest[:4], 'little') != self._crc):
@@ -521,8 +528,10 @@ class _CheckedGzipReader(io.RawIOBase):
             start = self._fileobj.tell() - len(self._input)
             ignored = self._fileobj.seek(0, io.SEEK_END) - start
             self._early_end = (gzip.BadGzipFile, message)
-            self._warning = ('%d unexpected bytes after the compressed data, '
-                             'ignored' % ignored)
+            self._warning = wzs_i18n.t(
+                'py_unexpected_bytes',
+                '{count} unexpected bytes after the compressed data, ignored',
+                count='%d' % ignored)
             return False
         if self._verify and self._fast is None:
             # 16 + MAX_WBITS: a gzip member, whose CRC32 and length zlib
@@ -541,8 +550,7 @@ class _CheckedGzipReader(io.RawIOBase):
                 self._input = b''
                 self._early_end = (EOFError, 'Compressed file ended before '
                                    'the end-of-stream marker was reached')
-                self._warning = ('gzip trailer incomplete, checksum not '
-                                 'verified')
+                self._warning = _trailer_warning()
                 return False
             self._input += more
         if self._fast is not None and self._input[3] & ~8:
@@ -582,8 +590,7 @@ class _CheckedGzipReader(io.RawIOBase):
                 self._finished = True
                 self._early_end = (EOFError, 'Compressed file ended before '
                                    'the end-of-stream marker was reached')
-                self._warning = ('gzip trailer incomplete, checksum not '
-                                 'verified')
+                self._warning = _trailer_warning()
         return filled
 
     def readinto(self, buffer):
@@ -724,12 +731,11 @@ class HashTable(object):
             give exactly the same hits as before.
             Vectorised over the query hashes instead of a Python loop.
 
-            LOCAL MODIFICATION (2026-11-11, scan speed): only the slots
-            a bucket really uses are fetched. A bucket has room for <depth>
-            (100) entries and a typical table fills about 8 of them, so
-            fetching, blanking and sorting whole buckets was mostly work on
-            empty slots: get_hits() was more than half of the matching time.
-            Now the used slots of all query hashes are gathered into one flat
+            LOCAL MODIFICATION (scan speed): only the slots a bucket
+            really uses are fetched. A bucket has room for <depth> (100)
+            entries and most hold far fewer, so fetching, blanking and
+            sorting whole buckets would mostly be work on empty slots. The
+            used slots of all query hashes are gathered into one flat
             array and sorted once by (query row, value). The rows returned are
             the same, in the same order: by query hash as given, and within a
             bucket by ascending value, repeated values once, zeros never.
@@ -780,7 +786,7 @@ class HashTable(object):
         return hits
 
     def _get_hits_whole_buckets(self, hashes):
-        """ get_hits() as it was until 2026-11-11: every bucket is taken
+        """ get_hits() without the scan-speed change: every bucket is taken
             whole (all <depth> slots), blanked beyond its count and sorted.
             Kept for tables whose entries are not uint32, where the packed
             sort key of get_hits() would not hold a value.
@@ -828,9 +834,16 @@ class HashTable(object):
         nhashes = sum(self.counts)
         # Report the proportion of dropped hashes (overfull table)
         dropped = nhashes - sum(np.minimum(self.depth, self.counts))
-        print("Saved fprints for", sum(n is not None for n in self.names),
-              "files (", nhashes, "hashes) to", name,
-              "(%.2f%% dropped)" % (100.0 * dropped / max(1, nhashes)))
+        dropped_pct = 100.0 * dropped / max(1, nhashes)
+        files = sum(n is not None for n in self.names)
+        print(wzs_i18n.t('py_saved_fprints',
+                         'Saved fprints for {files} files ( {hashes} hashes) to {name} ({dropped}% dropped)',
+                         files=files, hashes=nhashes, name=name,
+                         dropped='%.2f' % dropped_pct))
+        # LOCAL MODIFICATION: werzatsong.js --merge reads the dropped share
+        # from this line, not from the wording above.
+        wzs_i18n.emit('saved', files=int(files), hashes=int(nhashes),
+                      dropped=float('%.2f' % dropped_pct), name=name)
 
     def load(self, name, trusted=None, preloaded=None):
         """ Read either pklz or mat-format hash table file """
@@ -845,9 +858,11 @@ class HashTable(object):
         # Report the proportion of dropped hashes (overfull table)
         dropped = nhashes - np.sum(np.minimum(self.depth, self.counts),
                                    dtype=np.int64)
-        print("Read fprints for", sum(n is not None for n in self.names),
-              "files (", nhashes, "hashes) from", name,
-              "(%.2f%% dropped)" % (100.0 * dropped / max(1, nhashes)))
+        print(wzs_i18n.t('py_read_fprints',
+                         'Read fprints for {files} files ( {hashes} hashes) from {name} ({dropped}% dropped)',
+                         files=sum(n is not None for n in self.names),
+                         hashes=nhashes, name=name,
+                         dropped='%.2f' % (100.0 * dropped / max(1, nhashes))))
 
     def load_pkl(self, name, file_object=None, trusted=None, preloaded=None):
         """ Read hash table values from pickle file <name>. """
@@ -875,11 +890,13 @@ class HashTable(object):
                     name, None if fast is not None else trusted, None,
                     preloaded)
             if warning:
-                print('warning: %s: %s' % (name, warning), file=sys.stderr)
+                print(wzs_i18n.t('py_load_warning', 'warning: {name}: {warning}',
+                                 name=name, warning=warning), file=sys.stderr)
         if temp.ht_version < HT_OLD_COMPAT_VERSION:
-            raise ValueError('Version of ' + name + ' is ' + str(temp.ht_version)
-                             + ' which is not at least ' +
-                             str(HT_OLD_COMPAT_VERSION))
+            raise ValueError(wzs_i18n.t('py_version_too_old',
+                                        'Version of {name} is {version} which is not at least {minimum}',
+                                        name=name, version=temp.ht_version,
+                                        minimum=HT_OLD_COMPAT_VERSION))
         # assert temp.ht_version >= HT_COMPAT_VERSION
         params = temp.params
         self.hashbits = temp.hashbits
@@ -890,8 +907,8 @@ class HashTable(object):
             self.maxtimebits = _bitsfor(temp.maxtime)
         if temp.ht_version < HT_COMPAT_VERSION:
             # Need to upgrade the database.
-            print("Loading database version", temp.ht_version,
-                  "in compatibility mode.")
+            print(wzs_i18n.t('py_compat_mode', 'Loading database version {version} in compatibility mode.',
+                             version=temp.ht_version))
             # Offset all the nonzero bins with one ID count.
             temp.table += np.array(1 << self.maxtimebits).astype(np.uint32) * (
                     temp.table != 0)
@@ -987,7 +1004,7 @@ class HashTable(object):
             # lookup name or assign new
             if name not in self.names:
                 if not add_if_missing:
-                    raise ValueError("name " + name + " not found")
+                    raise ValueError(wzs_i18n.t('py_name_not_found', 'name {name} not found', name=name))
                 # Use an empty slot in the list if one exists.
                 try:
                     id_ = self.names.index(None)
@@ -1020,7 +1037,8 @@ class HashTable(object):
         self.names[id_] = None
         self.hashesperid[id_] = 0
         self.dirty = True
-        print("Removed", name, "(", hashes_removed, "hashes).")
+        print(wzs_i18n.t('py_removed', 'Removed {name} ( {count} hashes).',
+                         name=name, count=hashes_removed))
 
     def retrieve(self, name):
         """Return an np.array of (time, hash) pairs found in the table."""

@@ -1,5 +1,6 @@
 # Folders
 **/__pycache__/
+.claude/
 cache/
 database/
 input/
@@ -11,5 +12,6 @@ temp/
 
 # Files
 .env
+credits-overrides.tsv
 package-lock.json
 werzatsong.lock
