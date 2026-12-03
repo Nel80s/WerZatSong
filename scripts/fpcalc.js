@@ -1,7 +1,7 @@
 const dotenv = require('dotenv')
 const { execFile } = require('node:child_process')
 const cluster = require('node:cluster')
-const { accessSync, chmodSync, constants, copyFileSync, statSync, unlinkSync, writeFileSync } = require('node:fs')
+const { accessSync, chmodSync, constants, statSync, unlinkSync, writeFileSync } = require('node:fs')
 const { availableParallelism } = require('node:os')
 const { basename, join } = require('node:path')
 const { promisify } = require('node:util')
@@ -46,31 +46,36 @@ function runTool(command, args){
     return execFileP(exe, [...preArgs, ...args], { maxBuffer: 64 * 1024 * 1024, windowsHide: true })
 }
 
+// The song with offset seconds of silence before it, cut to the length fpcalc
+// reads, in temp/: lossless WAV, so fpcalc gets the song's own audio. At
+// offset 0 fpcalc reads the song itself. Returns the file and whether it is a
+// copy to delete afterwards.
 async function extendFile(file, offset){
-    const destPath = join(consts.TEMP_FOLDER, `${trimExtension(basename(file))}-${offset}.mp3`)
     if(offset === 0)
-        copyFileSync(file, destPath)
-    else
-        await runTool(process.env.FFMPEG_COMMAND || 'ffmpeg', [
-            '-nostdin', '-hide_banner', '-loglevel', 'error',
-            '-i', consts.FILLER_FILE,
-            '-i', file,
-            '-filter_complex', `[0:a]atrim=0:${offset},asetpts=PTS-STARTPTS[trimmed];[trimmed][1:a]concat=n=2:v=0:a=1[concat];[concat]atrim=0:${MUSICBRAINZ_LIMIT},asetpts=PTS-STARTPTS[final]`,
-            '-map', '[final]', '-c:a', 'libmp3lame', '-q:a', '2', '-ar', '44100', '-y', destPath
-        ])
-    return destPath
+        return { path: file, temporary: false }
+    const destPath = join(consts.TEMP_FOLDER, `${trimExtension(basename(file))}-${offset}.wav`)
+    await runTool(process.env.FFMPEG_COMMAND || 'ffmpeg', [
+        '-nostdin', '-hide_banner', '-loglevel', 'error',
+        '-i', consts.FILLER_FILE,
+        '-i', file,
+        '-filter_complex', `[0:a]atrim=0:${offset},asetpts=PTS-STARTPTS[trimmed];[trimmed][1:a]concat=n=2:v=0:a=1[concat];[concat]atrim=0:${MUSICBRAINZ_LIMIT},asetpts=PTS-STARTPTS[final]`,
+        '-map', '[final]', '-c:a', 'pcm_s16le', '-ar', '44100', '-y', destPath
+    ])
+    return { path: destPath, temporary: true }
 }
 
 async function calculateFingerprint(file, offset){
-    const filePath = await extendFile(file, offset)
+    const { path, temporary } = await extendFile(file, offset)
     try {
-        const { stdout } = await execFileP(FPCALC, ['-length', String(MUSICBRAINZ_LIMIT), '-json', filePath], { windowsHide: true })
+        const { stdout } = await execFileP(FPCALC, ['-length', String(MUSICBRAINZ_LIMIT), '-json', path], { windowsHide: true })
         const { fingerprint } = JSON.parse(stdout.trim())
         return fingerprint
     }
     finally {
-        try { unlinkSync(filePath) }
-        catch { /* already gone */ }
+        if(temporary){
+            try { unlinkSync(path) }
+            catch { /* already gone */ }
+        }
     }
 }
 

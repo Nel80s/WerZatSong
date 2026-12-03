@@ -286,7 +286,7 @@ To keep the database somewhere else, like another drive, write that folder as `D
 
 4. **Empty the `input` folder** before the next batch: WerZatSong leaves the files there, and the next search would search them again. `--move-searched` does it at the end of the search (see [Moving the searched files](#moving-the-searched-files)).
 
-The files that aren't MP3 are converted first: FFmpeg makes an MP3 copy of each at 320 kbps, and the originals stay as they are. The results and the Discord messages name that copy (`song.mp3` for `song.flac`). Audiotag and Shazam read the original itself, unless `--trim` is used.
+The songs are searched in their own format, whatever it is, and the files stay as they are. The results and the Discord messages name each file as it is, like `song.flac`.
 
 > [!NOTE]
 > On Windows, clicking inside the Command Prompt window while WerZatSong runs pauses it while text is selected: if it seems stuck, press **Esc.** Selecting text in the macOS and Linux terminals doesn't pause it.
@@ -311,7 +311,7 @@ node werzatsong.js --audfprint --audiotag --shazam --move-searched "D:/Lostwave/
 - Without a folder, the files go into a new folder inside `searched`, in the input folder, named like the search's results folder in `logs`. A relative folder starts from the folder the command is typed in, and the name of the folder is used as written, capital letters included. A search reads only the files directly in the input folder, not the folders inside it, so the next one leaves out the files moved into `searched`.
 - A file stays in the input folder when a search it waits for ends in an error on it, or stops before reaching it, and the end of the search lists the files that stay. For Audfprint, the answer is the end of its search: a database file that fails doesn't keep the files back.
 - `all`, and no word, wait only for the searches that run: one left out when the search starts, like Audiotag with no key, isn't waited for. A search named with a `with-` word is waited for even then. A `with-` word for a search that isn't in the command gets a warning and is ignored.
-- An Audfprint fingerprint or peak file (`.afpt` or `.afpk`), which only Audfprint searches, moves when the files wait for Audfprint, and stays otherwise. A file FFmpeg couldn't convert stays too.
+- An Audfprint fingerprint or peak file (`.afpt` or `.afpk`), which only Audfprint searches, moves when the files wait for Audfprint, and stays otherwise.
 - A folder with the name of a word is written `./with-shazam` (`.\with-shazam` on Windows), or with the word typed twice: `--move-searched with-shazam with-shazam` moves the files Shazam answered into a folder named `with-shazam`. A `with-` word in the middle of the folder name is part of the name, and a word one character off, like `with-shazm`, `with_shazam` or `withshazam`, is taken as part of the folder: both get a warning.
 - Before the search, the terminal says which searches the files wait for and where they go. A file already there is never replaced: the one moved gets a number, like `song (2).flac`. A folder that can't be created or written to stops the run before the search starts.
 - A search that stops, because of a crash or Ctrl+C, moves nothing. [`--resume`](#continuing-a-stopped-search---resume) moves the files at its end.
@@ -642,7 +642,7 @@ Options go after `node werzatsong.js`. `node werzatsong.js --help` (or `-h`) lis
 | Option | What it does | Default |
 |---|---|---|
 | `--audfprint`, `--audiotag`, `--musicbrainz`, `--shazam` | Choose the searches (at least one). | |
-| `--trim <seconds>` | Uses only the first part of each song, for example `--trim 60`, in an MP3 copy at 320 kbps. Long recordings are faster to search. | the whole song |
+| `--trim <seconds>` | Uses only the first part of each song, for example `--trim 60`, cut from the file without encoding it again. Long recordings are faster to search. | the whole song |
 | `--input <folder>` | Searches the songs of another folder, for example `--input "D:/recordings"` or `--input ~/Music/unknown`. A relative path starts from the folder the command is typed in. | `INPUT_FOLDER` in `.env`, otherwise `input` |
 | `--move-searched [words] [folder]` | When the search ends, moves the files that got an answer from the searches chosen with `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` or `with-shazam`, into that folder or into a new folder inside `searched` in the input folder (see [Moving the searched files](#moving-the-searched-files)). | the files wait for Audfprint, or for every search when the command has no `--audfprint` |
 | `--language <language>`, `-l` | The language of everything WerZatSong shows and writes (see [Languages](#languages)). | `LANGUAGE` in `.env`, otherwise English |
@@ -782,11 +782,11 @@ Search the rest in a second batch. `--move-searched` moves the searched ones out
 </details>
 
 <details>
-<summary><b>"Could not convert ... to MP3"</b></summary>
+<summary><b>"Could not read the audio of ..."</b></summary>
 
 <br>
 
-FFmpeg couldn't read that file: it may be damaged, or in a format this FFmpeg wasn't built for. The other files are still searched. Converting it by hand with another program, then putting the MP3 into the input folder, works too.
+FFmpeg couldn't read that file: it may be damaged, have no audio in it, or be in a format this FFmpeg wasn't built for. The other files are still searched. Converting it by hand with another program, then putting the converted file into the input folder, works too.
 
 </details>
 

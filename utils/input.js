@@ -3,10 +3,10 @@
 /*
  * The songs to search and what happens to them around a search.
  *
- * The input folder holds MP3 files, audfprint fingerprints (.afpt), audfprint
- * peak files (.afpk), which are turned into fingerprints, and audio in other
- * formats, which FFmpeg turns into MP3 copies for the search: the originals
- * are never changed. Only Audfprint mode searches .afpt and .afpk files.
+ * The input folder holds audio files, which every mode reads in their own
+ * format, audfprint fingerprints (.afpt) and audfprint peak files (.afpk),
+ * which are turned into fingerprints. The files there are never changed.
+ * Only Audfprint mode searches .afpt and .afpk files.
  * After a search, --move-searched moves the files it searched into a new
  * "searched/<run>" folder inside the input folder, or into the folder it
  * names.
@@ -18,8 +18,8 @@ const { homedir } = require('node:os')
 const { isMerged, listPklz } = require('./database')
 const { trimExtension } = require('./helpers')
 
-// Audio FFmpeg turns into MP3 for the search.
-const CONVERTIBLE_EXTENSIONS = new Set(['.aac', '.aif', '.aiff', '.flac', '.m4a', '.ogg', '.opus', '.wav', '.wma'])
+// The audio formats a search takes.
+const AUDIO_EXTENSIONS = new Set(['.aac', '.aif', '.aiff', '.flac', '.m4a', '.mp3', '.ogg', '.opus', '.wav', '.wma'])
 const SEARCHED_FOLDER = 'searched'
 
 const isFile = path => {
@@ -55,13 +55,12 @@ function isInside(folder, path){
 
 /*
  * What the input folder holds:
- * - mp3s: MP3 file names.
- * - converts: [{ name, mp3 }] for the audio in other formats, mp3 being the
- *   name its MP3 copy gets.
+ * - audio: audio file names.
  * - afpts: fingerprint file names.
  * - afpks: peak file names.
- * - clashes: groups of files that would end up with the same name, as
- *   "a.mp3 / a.flac". Compared without case, because on Windows and macOS
+ * - clashes: groups of files whose names differ only in the extension, as
+ *   "a.mp3 / a.flac": their fingerprints, results and answers would all go
+ *   by the same name. Compared without case, because on Windows and macOS
  *   "a.mp3" and "A.mp3" are the same file.
  */
 function readInputFolder(folder){
@@ -70,19 +69,18 @@ function readInputFolder(folder){
     const names = readdirSync(folder).filter(name => !name.startsWith('.') && isFile(join(folder, name)))
     const kind = name => {
         const extension = extname(name).toLowerCase()
-        return extension === '.mp3' ? 'mp3' : extension === '.afpt' ? 'afpt' : extension === '.afpk' ? 'afpk' : CONVERTIBLE_EXTENSIONS.has(extension) ? 'convert' : null
+        return extension === '.afpt' ? 'afpt' : extension === '.afpk' ? 'afpk' : AUDIO_EXTENSIONS.has(extension) ? 'audio' : null
     }
-    const mp3s = names.filter(name => kind(name) === 'mp3')
+    const audio = names.filter(name => kind(name) === 'audio')
     const afpts = names.filter(name => kind(name) === 'afpt')
     const afpks = names.filter(name => kind(name) === 'afpk')
-    const converts = names.filter(name => kind(name) === 'convert').map(name => ({ name, mp3: `${trimExtension(name)}.mp3` }))
     const byBase = new Map()
-    for(const name of [...mp3s, ...converts.map(convert => convert.name), ...afpts, ...afpks]){
+    for(const name of [...audio, ...afpts, ...afpks]){
         const base = trimExtension(name).toLowerCase()
         byBase.set(base, [...(byBase.get(base) || []), name])
     }
     const clashes = [...byBase.values()].filter(group => group.length > 1).map(group => group.join(' / '))
-    return { mp3s, converts, afpts, afpks, clashes }
+    return { audio, afpts, afpks, clashes }
 }
 
 // Where --move-searched puts the files: the folder it names, or a new
@@ -258,4 +256,4 @@ function databaseFolders(database){
     return [...counts.entries()].map(([folder, count]) => ({ folder, count })).sort((a, b) => a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0)
 }
 
-module.exports = { CONVERTIBLE_EXTENSIONS, SEARCHED_FOLDER, databaseFolders, folderFromArgument, freeName, isFile, isInside, makeFolder, makeFolders, moveFile, moveSearched, moveTarget, readInputFolder, removeEmptyFolders }
+module.exports = { AUDIO_EXTENSIONS, SEARCHED_FOLDER, databaseFolders, folderFromArgument, freeName, isFile, isInside, makeFolder, makeFolders, moveFile, moveSearched, moveTarget, readInputFolder, removeEmptyFolders }

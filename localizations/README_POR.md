@@ -286,7 +286,7 @@ Para guardar o banco de dados em outro lugar, como outro disco, escrever essa pa
 
 4. **Esvaziar a pasta `input`** antes do próximo lote: o WerZatSong deixa os arquivos lá, e a próxima busca os buscaria de novo. O `--move-searched` faz isso no fim da busca (ver [Mover os arquivos buscados](#mover-os-arquivos-buscados)).
 
-Os arquivos que não são MP3 são convertidos antes: o FFmpeg faz uma cópia MP3 de cada um a 320 kbps, e os originais continuam como estão. Os resultados e as mensagens do Discord usam o nome da cópia (`musica.mp3` para `musica.flac`). O Audiotag e o Shazam leem o próprio original, exceto com `--trim`.
+As músicas são buscadas no próprio formato, seja qual for, e os arquivos continuam como estão. Os resultados e as mensagens do Discord usam o nome de cada arquivo como ele é, como `musica.flac`.
 
 > [!NOTE]
 > No Windows, clicar dentro da janela do Prompt de Comando enquanto o WerZatSong trabalha o deixa em pausa enquanto houver texto selecionado: se ele parecer travado, apertar **Esc.** Selecionar texto nos terminais do macOS e do Linux não o pausa.
@@ -311,7 +311,7 @@ node werzatsong.js --audfprint --audiotag --shazam --move-searched "D:/Lostwave/
 - Sem uma pasta, os arquivos vão para uma pasta nova dentro de `searched`, na pasta de entrada, com o mesmo nome da pasta de resultados da busca em `logs`. Uma pasta relativa parte da pasta em que o comando é digitado, e o nome da pasta é usado como está escrito, com as maiúsculas. Uma busca lê só os arquivos que estão diretamente na pasta de entrada, não as pastas dentro dela, então a próxima deixa de fora os arquivos movidos para `searched`.
 - Um arquivo fica na pasta de entrada quando uma busca que ele espera termina com um erro nele, ou para antes de chegar a ele, e o fim da busca lista os arquivos que ficam. Para o Audfprint, a resposta é o fim da busca dele: um arquivo do banco de dados que falha não segura os arquivos.
 - `all`, e nenhuma palavra, esperam só as buscas que rodam: uma deixada de fora no começo, como o Audiotag sem chave, não é esperada. Uma busca indicada com uma palavra `with-` é esperada mesmo assim. Uma palavra `with-` de uma busca que não está no comando recebe um aviso e é ignorada.
-- Um arquivo de impressões digitais ou de picos do Audfprint (`.afpt` ou `.afpk`), que só o Audfprint busca, é movido quando os arquivos esperam o Audfprint, e fica nos outros casos. Um arquivo que o FFmpeg não conseguiu converter também fica.
+- Um arquivo de impressões digitais ou de picos do Audfprint (`.afpt` ou `.afpk`), que só o Audfprint busca, é movido quando os arquivos esperam o Audfprint, e fica nos outros casos.
 - Uma pasta com o nome de uma palavra é escrita `./with-shazam` (`.\with-shazam` no Windows), ou com a palavra digitada duas vezes: `--move-searched with-shazam with-shazam` move os arquivos que o Shazam respondeu para uma pasta chamada `with-shazam`. Uma palavra `with-` no meio do nome da pasta faz parte do nome, e uma palavra com um caractere de diferença, como `with-shazm`, `with_shazam` ou `withshazam`, é tomada como parte da pasta: as duas recebem um aviso.
 - Antes da busca, o terminal diz quais buscas os arquivos esperam e para onde eles vão. Um arquivo que já esteja lá nunca é substituído: o que foi movido recebe um número, como `musica (2).flac`. Uma pasta que não pode ser criada ou que não aceita gravação para a execução antes de a busca começar.
 - Uma busca que para, por um travamento ou por Ctrl+C, não move nada. O [`--resume`](#retomar-uma-busca-interrompida---resume) move os arquivos no fim dele.
@@ -642,7 +642,7 @@ As opções vão depois de `node werzatsong.js`. `node werzatsong.js --help` (ou
 | Opção | O que faz | Padrão |
 |---|---|---|
 | `--audfprint`, `--audiotag`, `--musicbrainz`, `--shazam` | Escolhem as buscas (pelo menos uma). | |
-| `--trim <segundos>` | Usa só o começo de cada música, por exemplo `--trim 60`, numa cópia MP3 a 320 kbps. Gravações longas são buscadas mais rápido. | a música inteira |
+| `--trim <segundos>` | Usa só o começo de cada música, por exemplo `--trim 60`, cortado do arquivo sem codificá-lo de novo. Gravações longas são buscadas mais rápido. | a música inteira |
 | `--input <pasta>` | Busca as músicas de outra pasta, por exemplo `--input "D:/gravacoes"` ou `--input ~/Musicas/desconhecidas`. Um caminho relativo parte da pasta em que o comando é digitado. | `INPUT_FOLDER` no `.env`, senão `input` |
 | `--move-searched [palavras] [pasta]` | Quando a busca termina, move os arquivos que receberam uma resposta das buscas escolhidas com `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` ou `with-shazam`, para essa pasta ou para uma pasta nova dentro de `searched` na pasta de entrada (ver [Mover os arquivos buscados](#mover-os-arquivos-buscados)). | os arquivos esperam o Audfprint, ou cada busca quando o comando não tem `--audfprint` |
 | `--language <idioma>`, `-l` | O idioma de tudo o que o WerZatSong mostra e escreve (ver [Idiomas](#idiomas)). | `LANGUAGE` no `.env`, senão inglês |
@@ -782,11 +782,11 @@ Buscar o resto em um segundo lote. O `--move-searched` tira do caminho os que j�
 </details>
 
 <details>
-<summary><b>"Falha ao converter ... para MP3"</b></summary>
+<summary><b>"Falha ao ler o áudio de ..."</b></summary>
 
 <br>
 
-O FFmpeg não conseguiu ler esse arquivo: ele pode estar danificado, ou em um formato para o qual esse FFmpeg não foi compilado. Os outros arquivos continuam sendo buscados. Converter o arquivo à mão com outro programa e depois colocar o MP3 na pasta de entrada também funciona.
+O FFmpeg não conseguiu ler esse arquivo: ele pode estar danificado, não ter áudio, ou estar em um formato para o qual esse FFmpeg não foi compilado. Os outros arquivos continuam sendo buscados. Converter o arquivo à mão com outro programa e depois colocar o arquivo convertido na pasta de entrada também funciona.
 
 </details>
 

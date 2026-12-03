@@ -5,9 +5,9 @@
  * and EierkuchenHD.
  *
  * SEARCHING
- *  - Each input file is trimmed with ffmpeg and fingerprinted with audfprint
- *    precompute in a bounded parallel pool: the jobs are independent and
- *    CPU-bound, so they run on several cores at once.
+ *  - Each input file is fingerprinted with audfprint precompute in a
+ *    bounded parallel pool, after --trim has cut it when it is used: the jobs
+ *    are independent and CPU-bound, so they run on several cores at once.
  *  - Query fingerprints (.afpt) are cached in "cache/afpt", keyed by the
  *    source file's content hash, the trim and shifts settings and a tag for
  *    the tools that made them (python, numpy, scipy, ffmpeg and the
@@ -197,7 +197,7 @@ const DEFAULT_MERGE_MAX_DROPPED = 3        // % of hashes a merged shard may los
 const MAX_FILES_PER_SEARCH = 30            // amount
 const MAX_PREP_CONCURRENCY = 16            // upper bound for parallel ffmpeg/precompute workers
 const MUSICBRAINZ_MIN_SCORE = 60           // percentage
-const PROGRAM_VERSION = 'v3.1.1'
+const PROGRAM_VERSION = 'v3.1.2'
 const RESULTS_FOLDER = join(consts.LOGS_FOLDER, generateUnique())
 const WEBHOOK_SLEEP = 2                    // seconds between Discord posts (coarse rate limiting)
 const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped
@@ -230,33 +230,22 @@ const RESERVED_TEMP_NAMES = new Set(['_results', '_checkpoint', '_run', '_other_
 const CACHE_FOLDER = join(consts.CACHE_FOLDER, 'afpt')
 
 // The folder the songs are searched in: the one --input names, otherwise
-// INPUT_FOLDER in .env, otherwise "input".
-// Audio in other formats is searched through an MP3 copy in CONVERTED_FOLDER;
-// sourceOf has where each of those copies is.
+// INPUT_FOLDER in .env, otherwise "input". Every mode reads the songs there
+// in their own format: audfprint, fpcalc and FFmpeg all decode them.
 const inputFolderOf = argv => argv.input === undefined ? consts.INPUT_FOLDER : folderFromArgument(argv.input)
-const CONVERTED_FOLDER = join(consts.TEMP_FOLDER, 'converted')
-// 320 kbps, with LAME's slowest setting (-compression_level 0). MP3 has
-// 320 kbps only at 32, 44.1 and 48 kHz (LAME drops to 160 kbps at
-// 22.05 kHz), so other sample rates go to the nearest of those, with a
-// longer resampling filter than FFmpeg's default. More than two channels
-// become stereo, since MP3 has no more. --trim encodes its copies the same
-// way, so every file searched is at 320 kbps.
-const CONVERT_KBPS = 320
-const CONVERT_FILTER = 'aresample=filter_size=64:phase_shift=14,aformat=sample_rates=48000|44100|32000:channel_layouts=stereo|mono'
-// The first audio stream only: no cover art, no video.
-const MP3_ENCODING = ['-map', '0:a:0', '-vn', '-af', CONVERT_FILTER, '-c:a', 'libmp3lame', '-b:a', `${CONVERT_KBPS}k`, '-compression_level', '0']
-const sourceOf = new Map()
-// The original of each copy. Audiotag and Shazam read it instead of the copy
-// when --trim is off, so they get the audio without the MP3 encoding.
-const originalOf = new Map()
+// --trim cuts the start of each song into processed/ without encoding it
+// again: the copy keeps the song's audio, so the first seconds are exactly
+// the ones the whole file has, and its format whenever the extension's
+// format can hold it. The first audio stream only: no cover art, no video.
+const TRIM_COPY = ['-map', '0:a:0', '-vn', '-c', 'copy']
 // The name each query in precomputed/ goes by in the results, when it is not
-// <query>.mp3: a fingerprint (.afpt) or peak file (.afpk) from the input
-// folder, or an MP3 whose extension is not written in lower case
-// ("song.MP3"). Every other query is the MP3 of a song.
+// <query>.mp3: a song in another format, a fingerprint (.afpt) or peak file
+// (.afpk) from the input folder, or an MP3 whose extension is not written in
+// lower case ("song.MP3").
 const queryNames = new Map()
 const queryName = query => queryNames.get(query) || `${query}.mp3`
 let inputFolder = consts.INPUT_FOLDER
-const inputPath = name => sourceOf.get(name) || join(inputFolder, name)
+const inputPath = name => join(inputFolder, name)
 // Emptied at the start of every search (see setupFolders).
 const WIPED_FOLDERS = [consts.PRECOMPUTED_FOLDER, consts.PROCESSED_FOLDER, consts.TEMP_FOLDER]
 
@@ -777,53 +766,26 @@ function parseModes(){
     return modes
 }
 
-// What the input folder holds. converts: the audio in other formats, each
-// with the name its MP3 copy gets; audioFiles already has those names.
+// What the input folder holds: audioFiles, the songs, and precomputedFiles,
+// the fingerprints and peak files.
 function loadSamples(modes){
-    const { mp3s, converts, afpts, afpks, clashes } = readInputFolder(inputFolder)
-    const audioFiles = [...mp3s, ...converts.map(convert => convert.mp3)]
+    const { audio: audioFiles, afpts, afpks, clashes } = readInputFolder(inputFolder)
     const precomputedFiles = [...afpts, ...afpks]
     if(modes.some(mode => mode !== Mode.AUDFPRINT) && audioFiles.length === 0)
-        exit(t('need_mp3_file_for_modes', { audiotag: Mode.AUDIOTAG, musicbrainz: Mode.MUSICBRAINZ, shazam: Mode.SHAZAM, folder: inputFolder }))
+        exit(t('need_audio_file_for_modes', { audiotag: Mode.AUDIOTAG, musicbrainz: Mode.MUSICBRAINZ, shazam: Mode.SHAZAM, folder: inputFolder }))
     if(audioFiles.length > MAX_FILES_PER_SEARCH)
-        exit(t('too_many_mp3_files', { limit: MAX_FILES_PER_SEARCH, count: audioFiles.length }))
+        exit(t('too_many_audio_files', { limit: MAX_FILES_PER_SEARCH, count: audioFiles.length }))
     if(modes.includes(Mode.AUDFPRINT) && audioFiles.length === 0 && precomputedFiles.length === 0)
-        exit(t('audfprint_need_mp3_or_afpt', { audfprint: Mode.AUDFPRINT, folder: inputFolder }), Mode.AUDFPRINT)
-    // Every kind ends up as <name>.mp3 or precomputed/<name>.afpt, and on
-    // Windows and macOS "x.mp3" and "X.flac" would land on the same file.
+        exit(t('audfprint_need_audio_or_afpt', { audfprint: Mode.AUDFPRINT, folder: inputFolder }), Mode.AUDFPRINT)
+    // Every file ends up as precomputed/<name>.afpt, and its results and
+    // answers go by <name> too, so "x.mp3" and "X.flac" can't be searched
+    // together.
     if(clashes.length > 0)
         exit(t('duplicate_filename_collisions', { folder: inputFolder, files: clashes.map(clash => `- ${clash}\n`).join('') }))
     const totalFiles = audioFiles.length + precomputedFiles.length
     if(modes.includes(Mode.AUDFPRINT) && totalFiles > MAX_FILES_PER_SEARCH)
         exit(t('too_many_files_audfprint', { audfprint: Mode.AUDFPRINT, limit: MAX_FILES_PER_SEARCH, count: totalFiles }), Mode.AUDFPRINT)
-    return { audioFiles, precomputedFiles, converts, originals: [...mp3s, ...converts.map(convert => convert.name), ...afpts, ...afpks] }
-}
-
-// MP3 copies of the audio in other formats, made side by side. Returns the
-// names whose copy could not be made.
-async function convertFiles(env, converts){
-    if(converts.length === 0)
-        return []
-    mkdirSync(CONVERTED_FOLDER, { recursive: true })
-    info(t('converting_files', { count: converts.length, kbps: CONVERT_KBPS }))
-    const concurrency = Math.max(1, Math.min(availableParallelism(), MAX_PREP_CONCURRENCY, converts.length))
-    const failed = await runPool(converts, concurrency, async ({ name, mp3 }) => {
-        const target = join(CONVERTED_FOLDER, mp3)
-        try {
-            await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', join(inputFolder, name), ...MP3_ENCODING, '-y', target])
-            sourceOf.set(mp3, target)
-            originalOf.set(mp3, join(inputFolder, name))
-            info(t('converted_file', { file: name, mp3, kbps: CONVERT_KBPS }))
-            return null
-        }
-        catch(error){
-            warning(t('convert_failed', { file: name, error: String(error.stderr || error.message).trim().split('\n')[0] }))
-            // What FFmpeg wrote before it gave up is not a usable copy.
-            rmSync(target, { force: true })
-            return mp3
-        }
-    })
-    return failed.filter(Boolean)
+    return { audioFiles, precomputedFiles, originals: [...audioFiles, ...precomputedFiles] }
 }
 
 /* ---------------------------------------------------------------------------
@@ -831,18 +793,42 @@ async function convertFiles(env, converts){
  * ------------------------------------------------------------------------ */
 
 // Returns true on success. Failures are warnings (skip file), never fatal.
-// Encoded like the MP3 copies of other formats: FFmpeg's own default would
-// be 128 kbps.
+// The start of the song is copied as it is, so nothing is encoded again.
 async function trimFile(ffmpegCommand, filename, seconds){
+    const originalPath = inputPath(filename)
+    const trimmedPath = join(consts.PROCESSED_FOLDER, filename)
+    const cut = format => runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', originalPath, '-t', String(seconds), ...TRIM_COPY, ...format, '-y', trimmedPath])
     try {
-        const originalPath = inputPath(filename)
-        const trimmedPath = join(consts.PROCESSED_FOLDER, filename)
-        await runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', originalPath, '-t', String(seconds), ...MP3_ENCODING, '-y', trimmedPath])
+        try { await cut([]) }
+        // The format the extension names cannot hold every audio: a file
+        // named ".mp3" can hold AAC, say. Matroska holds them all, and every
+        // search reads a file by what it holds, not by its name.
+        catch { await cut(['-f', 'matroska']) }
         return true
     }
     catch(error){
         warning(t('trim_failed', { file: filename, error: String(error.stderr || error.message).trim().split('\n')[0] }))
         return false
+    }
+}
+
+// Null when FFmpeg can read the audio of the file, otherwise the first line
+// of what went wrong, without the tag FFmpeg may start it with
+// ("[in#0 @ 0x55d0c1a2b3c0] "): a damaged file, or one without audio, is
+// skipped with that error instead of failing in every search on its own.
+// Only the first second is decoded, and nothing is written.
+async function audioProblem(ffmpegCommand, path){
+    try {
+        await runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', path, '-map', '0:a:0', '-t', '1', '-f', 'null', '-'])
+        return null
+    }
+    catch(error){
+        // An FFmpeg that does not start says nothing about the file, which is
+        // then left to the searches themselves.
+        if(typeof error.code !== 'number')
+            return null
+        return String(error.stderr || '').split('\n').map(line => line.trim().replace(/^\[[^\]]* @ 0x[0-9a-f]+\]\s*/i, '')).find(Boolean)
+            || String(error.message).split('\n')[0]
     }
 }
 
@@ -862,14 +848,14 @@ function parseEvents(text){
 }
 const withEvents = () => ({ env: { ...process.env, WERZATSONG_EVENTS: '1' } })
 
-// Runs audfprint precompute on processed/<filename>. Locates the produced
-// .afpt (audfprint may mirror the input path under --precompdir), moves it to
-// the top of the precomputed folder under the query's own basename, and
-// returns that path, or null if the file was skipped.
-// shown: the name the messages give the file, when it is not filename.
-async function precomputeFile(pythonCommand, filename, shifts, shown = filename){
-    const sourcePath = join(consts.PROCESSED_FOLDER, filename)
-    const afptName = `${trimExtension(filename)}.afpt`
+// Runs audfprint precompute on sourcePath: a song, its start cut by --trim, or
+// a peak file. Locates the produced .afpt (audfprint may mirror the input
+// path under --precompdir), moves it to the top of the precomputed folder
+// under the query's own basename, and returns that path, or null if the file
+// was skipped.
+// shown: the name the messages give the file.
+async function precomputeFile(pythonCommand, sourcePath, shifts, shown){
+    const afptName = `${trimExtension(basename(sourcePath))}.afpt`
     const targetPath = join(consts.PRECOMPUTED_FOLDER, afptName)
     try {
         const { stdout } = await runTool(pythonCommand, [
@@ -919,10 +905,12 @@ function storeInCache(source, cachedPath){
 // ffmpeg that decodes (and the one that trims) and the fingerprinting code.
 // It is part of the cache key, so updating any of them makes old entries miss
 // instead of mixing fingerprints made two different ways.
+// Returns { afpts, songs, failed }: songs are the files the other modes read,
+// each song itself or, with --trim, its start in processed/.
 async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precomputedFiles, recipe){
-    const filesToProcess = { afpts: [], mp3s: [], failed: [] }
+    const filesToProcess = { afpts: [], songs: [], failed: [] }
     const wantAfpt = modes.includes(Mode.AUDFPRINT)
-    const needMp3 = modes.some(mode => mode !== Mode.AUDFPRINT)
+    const needSongs = modes.some(mode => mode !== Mode.AUDFPRINT)
     const trimming = !isNaN(Number(trimSeconds)) && trimSeconds > 0
     let skipped = 0
     let cacheHits = 0
@@ -933,9 +921,8 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
             info(t('preparing_input_files', { count: audioFiles.length, concurrency }))
 
         const prepared = await runPool(audioFiles, concurrency, async audioFile => {
-            const result = { name: audioFile, mp3: null, afpt: null, ok: true }
+            const result = { name: audioFile, song: null, afpt: null, ok: true }
             const originalPath = inputPath(audioFile)
-            const processedPath = join(consts.PROCESSED_FOLDER, audioFile)
 
             // Cache lookup happens against the original file's content, so a
             // hit skips both ffmpeg and precompute. The key includes
@@ -953,35 +940,37 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                 catch { /* unreadable file: treat as cache miss, surface errors below */ }
             }
 
-            // processed/<file>: the trimmed (or copied) input that the other
-            // modes and audfprint precompute read.
-            let processedReady = false
-            const prepareProcessed = async () => {
-                if(processedReady)
-                    return true
-                if(trimming){
-                    if(!await trimFile(env.FFMPEG_COMMAND, audioFile, trimSeconds))
-                        return false
-                }
-                else {
-                    try { copyFileSync(originalPath, processedPath) }
-                    catch(error){
-                        warning(t('copy_failed_skip', { file: audioFile, error: error.message }))
-                        return false
-                    }
-                }
-                processedReady = true
-                return true
-            }
-
-            const needProcessed = needMp3 || (wantAfpt && !cacheHit)
-            if(needProcessed){
-                if(!await prepareProcessed()){
+            // A fingerprint in the cache was made from these very bytes, so
+            // they can be read.
+            if(!cacheHit){
+                const problem = await audioProblem(env.FFMPEG_COMMAND, originalPath)
+                if(problem){
+                    warning(t('audio_unreadable', { file: audioFile, error: problem }))
                     result.ok = false
                     return result
                 }
-                if(needMp3)
-                    result.mp3 = processedPath
+            }
+
+            // The file the other modes and audfprint precompute read: the song
+            // itself, or with --trim its start, cut into processed/<file>.
+            let songPath = trimming ? null : originalPath
+            const prepareSong = async () => {
+                if(songPath)
+                    return true
+                if(!await trimFile(env.FFMPEG_COMMAND, audioFile, trimSeconds))
+                    return false
+                songPath = join(consts.PROCESSED_FOLDER, audioFile)
+                return true
+            }
+
+            const needSong = needSongs || (wantAfpt && !cacheHit)
+            if(needSong){
+                if(!await prepareSong()){
+                    result.ok = false
+                    return result
+                }
+                if(needSongs)
+                    result.song = songPath
             }
 
             if(wantAfpt){
@@ -996,14 +985,14 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                         return result
                     }
                     catch { /* unreadable cache entry: fall through and recompute */ }
-                    // The hit skipped making processed/<file>, and precompute
-                    // reads it.
-                    if(!await prepareProcessed()){
+                    // With --trim, the hit skipped cutting the start of the
+                    // song, and precompute reads it.
+                    if(!await prepareSong()){
                         result.ok = false
                         return result
                     }
                 }
-                const produced = await precomputeFile(env.PYTHON_COMMAND, audioFile, shifts)
+                const produced = await precomputeFile(env.PYTHON_COMMAND, songPath, shifts, audioFile)
                 if(produced){
                     result.afpt = produced
                     if(audioFile !== `${trimExtension(audioFile)}.mp3`)
@@ -1023,20 +1012,21 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                 filesToProcess.failed.push(item.name)
                 continue
             }
-            if(item.mp3)
-                filesToProcess.mp3s.push(item.mp3)
+            if(item.song)
+                filesToProcess.songs.push(item.song)
             if(item.afpt)
                 filesToProcess.afpts.push(item.afpt)
             // Precompute failed and no other mode reads the file: it is not
             // searched at all.
-            if(!item.mp3 && !item.afpt)
+            if(!item.song && !item.afpt)
                 filesToProcess.failed.push(item.name)
         }
         if(cacheHits > 0)
             success(t('cache_reused', { hits: cacheHits, total: audioFiles.length }), Mode.AUDFPRINT)
         if(skipped > 0)
             warning(t('skipped_files_due_to_errors', { count: skipped }))
-        if(skipped === audioFiles.length && audioFiles.length > 0 && precomputedFiles?.length === 0)
+        // Nothing left to search: the fingerprints count only in Audfprint mode.
+        if(skipped === audioFiles.length && (!precomputedFiles?.length || !wantAfpt))
             exit(t('all_files_failed_to_prepare'))
     }
 
@@ -1057,10 +1047,14 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
             if(peaks){
                 // audfprint precompute makes the fingerprint from the peaks.
                 // It reads a file as peaks only when its name ends in exactly
-                // ".afpk", so it gets a copy named that way.
-                const copy = `${trimExtension(precomputedFile)}.afpk`
-                copyFileSync(source, join(consts.PROCESSED_FOLDER, copy))
-                if(await precomputeFile(env.PYTHON_COMMAND, copy, shifts, precomputedFile) === null){
+                // ".afpk", so one written another way (".AFPK") gets a copy
+                // named that way.
+                let peakFile = source
+                if(extname(precomputedFile) !== '.afpk'){
+                    peakFile = join(consts.PROCESSED_FOLDER, `${trimExtension(precomputedFile)}.afpk`)
+                    copyFileSync(source, peakFile)
+                }
+                if(await precomputeFile(env.PYTHON_COMMAND, peakFile, shifts, precomputedFile) === null){
                     filesToProcess.failed.push(precomputedFile)
                     continue
                 }
@@ -1761,9 +1755,10 @@ function toolError(error){
 }
 
 // The modes that got an answer for each input file, by its name without the
-// extension, in lower case: the MP3 copy of "song.flac" and its fingerprint
-// both stand for it. A mode answers with a match or with no match; an error,
-// a search cut short or a mode stopped for the run is no answer.
+// extension, in lower case: "song.flac", its start cut by --trim and its
+// fingerprint all stand for it. A mode answers with a match or with no
+// match; an error, a search cut short or a mode stopped for the run is no
+// answer.
 const answers = new Map()
 
 function noteAnswer(file, mode){
@@ -1930,9 +1925,9 @@ function searchLog(name){
 // Audiotag's server turns down uploads over 2 MiB: "no file received", and
 // "invalid command or parameter" over 8 MiB. Its engine listens to every song
 // as 16-bit 8 kHz mono (section 4.3 of its API documentation) and converts
-// whatever it gets into that, so a larger file is sent in that format, as
-// lossless FLAC, with as many of the first AUDIOTAG_SECONDS seconds as fit.
-// A file under the limit is sent as it is. A song shorter than
+// whatever it gets into that, so a song is sent in that format, as lossless
+// FLAC, with as many of the first AUDIOTAG_SECONDS seconds as fit. An MP3
+// under the limit is sent as it is. A song shorter than
 // AUDIOTAG_MIN_SECONDS (15 by default) is played over until it lasts that
 // long: Audiotag turns down clips that are too short. The free seconds of the
 // account go down by what it is sent.
@@ -2012,30 +2007,45 @@ function ffmpegDuration(text){
     return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : null
 }
 
-async function probeDuration(env, file){
+// The length of the song in seconds (null when FFmpeg cannot tell), and
+// whether it holds MP3 audio. FFmpeg reads the length from the file's
+// header, which is not always the length of its audio: a format that has
+// none there, like raw AAC (.aac), only gets an estimate from its bitrate,
+// and the start of a FLAC cut by --trim keeps the length of the whole song.
+// Those are decoded to measure them.
+async function probeAudio(env, file){
+    let text
     // With no output file FFmpeg only describes the input, and exits with an error.
+    try { text = (await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file])).stderr }
+    catch(error){ text = error.stderr }
+    text = String(text || '')
+    const mp3 = /Input #0, mp3,/.test(text)
+    const cut = resolve(dirname(file)) === resolve(consts.PROCESSED_FOLDER)
+    if(!cut && !/Estimating duration from bitrate/i.test(text))
+        return { duration: ffmpegDuration(text), mp3 }
     try {
-        return ffmpegDuration((await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file])).stderr)
+        const { stderr } = await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file, '-map', '0:a:0', '-f', 'null', '-'])
+        const last = [...String(stderr).matchAll(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop()
+        if(last)
+            return { duration: Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]), mp3 }
     }
-    catch(error){
-        return ffmpegDuration(error.stderr)
-    }
+    catch { /* the header is all there is */ }
+    return { duration: ffmpegDuration(text), mp3 }
 }
 
-// original: the file in another format the MP3 copy was made from. Its audio
-// goes into the FLAC copy whatever the size, so nothing sent has been through
-// MP3 encoding unless the song was an MP3 to begin with.
-async function audiotagUpload(env, file, settings, original){
+async function audiotagUpload(env, file, settings){
     const { AUDIOTAG_SECONDS: seconds, AUDIOTAG_MIN_SECONDS: shortest } = settings
-    const duration = await probeDuration(env, file)
+    const { duration, mp3 } = await probeAudio(env, file)
     const looped = duration !== null && duration < shortest
     const whole = Math.min(seconds, Math.ceil(duration ?? seconds))
-    if(!looped && !original && statSync(file).size <= AUDIOTAG_MAX_UPLOAD)
+    // Audiotag tells the format by the extension, so an MP3 goes as it is only
+    // when its name says so.
+    if(!looped && mp3 && extname(file).toLowerCase() === '.mp3' && statSync(file).size <= AUDIOTAG_MAX_UPLOAD)
         return { upload: file, duration, looped, sent: whole }
     mkdirSync(AUDIOTAG_UPLOAD_FOLDER, { recursive: true })
     const upload = join(AUDIOTAG_UPLOAD_FOLDER, `${trimExtension(basename(file))}.flac`)
     const encode = length => runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-        ...(looped ? ['-stream_loop', '-1'] : []), '-i', original || file, '-t', String(length), ...AUDIOTAG_NATIVE, '-y', upload])
+        ...(looped ? ['-stream_loop', '-1'] : []), '-i', file, '-t', String(length), ...AUDIOTAG_NATIVE, '-y', upload])
     let sent = looped ? shortest : whole
     // A song played over gets a second more than is searched: resampling it
     // leaves the copy a few hundredths of a second short.
@@ -2078,12 +2088,12 @@ function audiotagFailure(response, file){
         warning(t(AUDIOTAG_ERROR_MESSAGES[response.errorGroup] || 'audiotag_error_unknown', { file, error: response.rawError || '' }), Mode.AUDIOTAG)
 }
 
-async function audiotag(env, file, original){
+async function audiotag(env, file){
     const fileBasename = basename(file)
     let upload = null
     try {
         const settings = audiotagSettings || readAudiotagSettings(env)
-        const prepared = await audiotagUpload(env, file, settings, original)
+        const prepared = await audiotagUpload(env, file, settings)
         upload = prepared.upload
         if(prepared.looped)
             info(t('audiotag_looped', { file: fileBasename, duration: prepared.duration.toFixed(1), seconds: settings.AUDIOTAG_MIN_SECONDS }), Mode.AUDIOTAG)
@@ -2253,12 +2263,12 @@ function announceShazam(line, file){
     warning(t(text, { file, seconds: entry.pause, timeout: entry.timeout, then }) + span, Mode.SHAZAM)
 }
 
-async function shazam(env, file, original){
+async function shazam(env, file){
     const fileBasename = basename(file)
     const wav = join(SHAZAM_FOLDER, `${trimExtension(fileBasename)}.wav`)
     try {
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
-        await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', original || file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
+        await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
         const { SHAZAM_MAX_WINDOWS: maxWindows, SHAZAM_GIVE_UP_AFTER: giveUpAfter } = shazamSettings || readShazamSettings(env)
         const { stdout } = await runToolLines(env.PYTHON_COMMAND,
             [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,
@@ -2915,17 +2925,17 @@ async function init(){
             info(t('many_pklz_files_hint', { count: pklzCount }), Mode.AUDFPRINT)
     }
 
-    const { audioFiles: found, precomputedFiles, converts, originals } = loadSamples(modes)
+    const { audioFiles, precomputedFiles, originals } = loadSamples(modes)
     const trimming = !isNaN(Number(trim)) && trim > 0
     const audfprintMode = modes.includes(Mode.AUDFPRINT)
     const tools = await checkTools(env, {
         workerNode: audfprintMode || modes.includes(Mode.MUSICBRAINZ),
         python: audfprintMode || modes.includes(Mode.SHAZAM),
         pythonModules: audfprintMode,
-        decoder: audfprintMode && found.length > 0,
+        decoder: audfprintMode && audioFiles.length > 0,
         // MusicBrainz too: scripts/fpcalc.js puts silence before the song
         // with it for every --extension.
-        trimmer: (trimming && found.length > 0) || converts.length > 0 || modes.some(mode => mode !== Mode.AUDFPRINT),
+        trimmer: (trimming && audioFiles.length > 0) || modes.some(mode => mode !== Mode.AUDFPRINT),
         fpcalc: modes.includes(Mode.MUSICBRAINZ)
     })
     // Checked once: without shazamio, or with one too old, every song would
@@ -2944,26 +2954,21 @@ async function init(){
             shazamSettings = readShazamSettings(env, { report: true })
     }
     const moveModesChosen = moveFolder !== null ? moveRule(moveChoice.words, commandModes, modes, moveFolder) : null
-    const unconverted = await convertFiles(env, converts)
-    const audioFiles = found.filter(name => !unconverted.includes(name))
-    // Nothing left to search: the fingerprints count only in Audfprint mode.
-    if(audioFiles.length === 0 && found.length > 0 && (precomputedFiles.length === 0 || !audfprintMode))
-        exit(t('all_files_failed_to_prepare'))
-    const recipe = fingerprintRecipe(tools, dirname(consts.AUDFPRINT_PROGRAM), trimming, MP3_ENCODING.join(' '))
+    const recipe = fingerprintRecipe(tools, dirname(consts.AUDFPRINT_PROGRAM), trimming, TRIM_COPY.join(' '))
     if(audfprintMode)
         threads = fitThreadsToMemory(threads, env)
     checkDiskSpace()
     const prepStartedAt = Date.now()
-    const { afpts, mp3s } = await generateFiles(env, trim, shifts, modes, audioFiles, precomputedFiles, recipe)
+    const { afpts, songs } = await generateFiles(env, trim, shifts, modes, audioFiles, precomputedFiles, recipe)
     if(audioFiles.length > 0)
         info(t('input_preparation_took', { duration: formatSeconds(Date.now() - prepStartedAt) }))
 
     let otherModes = null
     if(modes.some(mode => mode !== Mode.AUDFPRINT)){
-        const mp3Modes = modes.filter(mode => mode !== Mode.AUDFPRINT)
-        info(t(mp3Modes.length > 1 ? 'searching_files_with_modes' : 'searching_files_with_mode', { count: mp3s.length, modes: mp3Modes.join(', ') }))
+        const songModes = modes.filter(mode => mode !== Mode.AUDFPRINT)
+        info(t(songModes.length > 1 ? 'searching_files_with_modes' : 'searching_files_with_mode', { count: songs.length, modes: songModes.join(', ') }))
         if(trim > 0)
-            info(t('mp3_files_trim_notice', { trim }))
+            info(t('audio_files_trim_notice', { trim }))
         if(modes.includes(Mode.MUSICBRAINZ)){
             const [minDuration, maxDuration] = duration.split(':').map(Number)
             info(t('musicbrainz_duration_range_notice', { musicbrainz: Mode.MUSICBRAINZ, min: minDuration, max: maxDuration }), Mode.MUSICBRAINZ)
@@ -2974,38 +2979,37 @@ async function init(){
         // temp/_other_modes.json says which files it has not searched yet, for
         // --resume to mention if the run is stopped.
         const searchOtherModes = async sideBySide => {
-            const pending = mp3s.map(mp3 => basename(mp3))
+            const pending = songs.map(song => basename(song))
             const notePending = () => {
                 if(!sideBySide)
                     return
-                try { writeFileSync(OTHER_MODES_FILE, JSON.stringify({ modes: mp3Modes.join(', '), pending }), 'utf-8') }
+                try { writeFileSync(OTHER_MODES_FILE, JSON.stringify({ modes: songModes.join(', '), pending }), 'utf-8') }
                 catch { /* only --resume's note depends on it */ }
             }
             notePending()
-            for(const mp3 of mp3s){
-                const basenameMp3 = basename(mp3)
-                const original = trimming ? undefined : originalOf.get(basenameMp3)
+            for(const song of songs){
+                const songName = basename(song)
                 if(modes.includes(Mode.MUSICBRAINZ) && !musicbrainzStopped){
-                    info(t('searching_file_with_mode', { file: basenameMp3, mode: Mode.MUSICBRAINZ }), Mode.MUSICBRAINZ)
-                    await musicbrainz(env, mp3, extension, duration)
+                    info(t('searching_file_with_mode', { file: songName, mode: Mode.MUSICBRAINZ }), Mode.MUSICBRAINZ)
+                    await musicbrainz(env, song, extension, duration)
                 }
                 if(modes.includes(Mode.AUDIOTAG) && !audiotagStopped){
-                    info(t('searching_file_with_mode', { file: basenameMp3, mode: Mode.AUDIOTAG }), Mode.AUDIOTAG)
-                    await audiotag(env, mp3, original)
+                    info(t('searching_file_with_mode', { file: songName, mode: Mode.AUDIOTAG }), Mode.AUDIOTAG)
+                    await audiotag(env, song)
                 }
                 if(modes.includes(Mode.SHAZAM) && !shazamStopped){
-                    info(t('searching_file_with_mode', { file: basenameMp3, mode: Mode.SHAZAM }), Mode.SHAZAM)
-                    await shazam(env, mp3, original)
+                    info(t('searching_file_with_mode', { file: songName, mode: Mode.SHAZAM }), Mode.SHAZAM)
+                    await shazam(env, song)
                 }
                 pending.shift()
                 notePending()
             }
         }
         const sequential = ['on', '1', 'yes', 'true'].includes(String(env.SEQUENTIAL_MODES || '').trim().toLowerCase())
-        const reservedName = mp3s.some(mp3 => RESERVED_TEMP_NAMES.has(trimExtension(basename(mp3)).toLowerCase()))
-        if(modes.includes(Mode.AUDFPRINT) && afpts.length > 0 && mp3s.length > 0 && !sequential && !reservedName){
-            info(t('other_modes_side_by_side', { modes: mp3Modes.join(', '), audfprint: Mode.AUDFPRINT }))
-            otherModes = { label: mp3Modes.join(', '), finished: false, done: null }
+        const reservedName = songs.some(song => RESERVED_TEMP_NAMES.has(trimExtension(basename(song)).toLowerCase()))
+        if(modes.includes(Mode.AUDFPRINT) && afpts.length > 0 && songs.length > 0 && !sequential && !reservedName){
+            info(t('other_modes_side_by_side', { modes: songModes.join(', '), audfprint: Mode.AUDFPRINT }))
+            otherModes = { label: songModes.join(', '), finished: false, done: null }
             // Never rejects: the matching stage awaits it at its own pace.
             otherModes.done = searchOtherModes(true)
                 .catch(error => warning(t('other_modes_stopped_unexpectedly', { modes: otherModes.label, error: error?.stack || error })))

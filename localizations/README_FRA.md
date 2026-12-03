@@ -286,7 +286,7 @@ Pour garder la base de données ailleurs, comme sur un autre disque, écrire ce 
 
 4. **Vider le dossier `input`** avant le lot suivant: WerZatSong y laisse les fichiers, et la recherche suivante les chercherait de nouveau. `--move-searched` le fait à la fin de la recherche (voir [Déplacer les fichiers recherchés](#déplacer-les-fichiers-recherchés)).
 
-Les fichiers qui ne sont pas en MP3 sont d'abord convertis: FFmpeg en fait une copie MP3 à 320 kbps, et les originaux restent tels quels. Les résultats et les messages Discord portent le nom de cette copie (`chanson.mp3` pour `chanson.flac`). Audiotag et Shazam lisent l'original lui-même, sauf avec `--trim`.
+Les chansons sont recherchées dans leur propre format, quel qu'il soit, et les fichiers restent tels quels. Les résultats et les messages Discord portent le nom de chaque fichier tel qu'il est, comme `chanson.flac`.
 
 > [!NOTE]
 > Sous Windows, cliquer dans la fenêtre de l'Invite de commandes pendant que WerZatSong travaille le met en pause tant que du texte est sélectionné: s'il semble bloqué, appuyer sur **Échap.** Sélectionner du texte dans les terminaux de macOS et de Linux ne le met pas en pause.
@@ -311,7 +311,7 @@ node werzatsong.js --audfprint --audiotag --shazam --move-searched "D:/Lostwave/
 - Sans dossier, les fichiers vont dans un nouveau dossier dans `searched`, à l'intérieur du dossier d'entrée, nommé comme le dossier de résultats de la recherche dans `logs`. Un dossier relatif part du dossier où la commande est tapée, et le nom du dossier est utilisé tel qu'il est écrit, majuscules comprises. Une recherche ne lit que les fichiers placés directement dans le dossier d'entrée, pas les dossiers qu'il contient, donc la suivante laisse de côté les fichiers déplacés dans `searched`.
 - Un fichier reste dans le dossier d'entrée quand une recherche qu'il attend se termine par une erreur sur lui, ou s'arrête avant de l'atteindre, et la fin de la recherche liste les fichiers qui restent. Pour Audfprint, la réponse est la fin de sa recherche: un fichier de la base de données qui échoue ne retient pas les fichiers.
 - `all`, et l'absence de mot, n'attendent que les recherches qui tournent: une recherche laissée de côté au début, comme Audiotag sans clé, n'est pas attendue. Une recherche nommée avec un mot `with-` est attendue même dans ce cas. Un mot `with-` pour une recherche qui n'est pas dans la commande reçoit un avertissement et est ignoré.
-- Un fichier d'empreintes ou de pics Audfprint (`.afpt` ou `.afpk`), que seul Audfprint recherche, est déplacé quand les fichiers attendent Audfprint, et reste sinon. Un fichier que FFmpeg n'a pas pu convertir reste aussi.
+- Un fichier d'empreintes ou de pics Audfprint (`.afpt` ou `.afpk`), que seul Audfprint recherche, est déplacé quand les fichiers attendent Audfprint, et reste sinon.
 - Un dossier qui porte le nom d'un mot s'écrit `./with-shazam` (`.\with-shazam` sous Windows), ou avec le mot tapé deux fois: `--move-searched with-shazam with-shazam` déplace les fichiers auxquels Shazam a répondu dans un dossier nommé `with-shazam`. Un mot `with-` au milieu du nom du dossier fait partie du nom, et un mot à un caractère près, comme `with-shazm`, `with_shazam` ou `withshazam`, est pris comme une partie du dossier: les deux reçoivent un avertissement.
 - Avant la recherche, le terminal indique quelles recherches les fichiers attendent et où ils vont. Un fichier déjà présent n'est jamais remplacé: celui qui est déplacé reçoit un numéro, comme `chanson (2).flac`. Un dossier qui ne peut pas être créé ou dans lequel il est impossible d'écrire arrête l'exécution avant le début de la recherche.
 - Une recherche qui s'arrête, à cause d'un plantage ou de Ctrl+C, ne déplace rien. [`--resume`](#reprendre-une-recherche-interrompue---resume) déplace les fichiers à sa fin.
@@ -642,7 +642,7 @@ Les options se placent après `node werzatsong.js`. `node werzatsong.js --help` 
 | Option | Ce qu'elle fait | Par défaut |
 |---|---|---|
 | `--audfprint`, `--audiotag`, `--musicbrainz`, `--shazam` | Choisissent les recherches (au moins une). | |
-| `--trim <secondes>` | N'utilise que le début de chaque chanson, par exemple `--trim 60`, dans une copie MP3 à 320 kbps. Les longs enregistrements se cherchent plus vite. | la chanson entière |
+| `--trim <secondes>` | N'utilise que le début de chaque chanson, par exemple `--trim 60`, coupé du fichier sans l'encoder à nouveau. Les longs enregistrements se cherchent plus vite. | la chanson entière |
 | `--input <dossier>` | Recherche les chansons d'un autre dossier, par exemple `--input "D:/enregistrements"` ou `--input ~/Musique/inconnues`. Un chemin relatif part du dossier où la commande est tapée. | `INPUT_FOLDER` dans `.env`, sinon `input` |
 | `--move-searched [mots] [dossier]` | À la fin de la recherche, déplace les fichiers qui ont reçu une réponse des recherches choisies avec `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` ou `with-shazam`, dans ce dossier ou dans un nouveau dossier dans `searched` à l'intérieur du dossier d'entrée (voir [Déplacer les fichiers recherchés](#déplacer-les-fichiers-recherchés)). | les fichiers attendent Audfprint, ou chaque recherche quand la commande n'a pas `--audfprint` |
 | `--language <langue>`, `-l` | La langue de tout ce que WerZatSong affiche et écrit (voir [Langues](#langues)). | `LANGUAGE` dans `.env`, sinon anglais |
@@ -782,11 +782,11 @@ Chercher le reste dans un deuxième lot. `--move-searched` met de côté ceux d�
 </details>
 
 <details>
-<summary><b>"Échec de la conversion de ... en MP3"</b></summary>
+<summary><b>"Échec de la lecture de l'audio de ..."</b></summary>
 
 <br>
 
-FFmpeg n'a pas pu lire ce fichier: il est peut-être endommagé, ou dans un format pour lequel ce FFmpeg n'a pas été compilé. Les autres fichiers sont quand même recherchés. Le convertir à la main avec un autre programme, puis mettre le MP3 dans le dossier d'entrée, marche aussi.
+FFmpeg n'a pas pu lire ce fichier: il est peut-être endommagé, sans audio, ou dans un format pour lequel ce FFmpeg n'a pas été compilé. Les autres fichiers sont quand même recherchés. Le convertir à la main avec un autre programme, puis mettre le fichier converti dans le dossier d'entrée, marche aussi.
 
 </details>
 

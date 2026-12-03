@@ -7,7 +7,8 @@
  *   - the decoder: audfprint turns audio into samples with whatever "ffmpeg"
  *     Python finds (libs/audfprint/audio_read.py runs ['ffmpeg', ...]; it never
  *     sees FFMPEG_COMMAND). So it is probed from inside Python, the same way;
- *   - the trimmer: --trim re-encodes the input with FFMPEG_COMMAND from .env.
+ *   - the trimmer: --trim cuts the start of the input with FFMPEG_COMMAND from
+ *     .env, without encoding it again.
  * The node that runs the worker is NODE_COMMAND, which can differ from the
  * node running werzatsong.js itself, so both are checked.
  *
@@ -185,9 +186,9 @@ function describeToolchain(result){
 
 // Short tag for everything that shapes a query fingerprint besides the input
 // itself, --trim and --shifts (those are in the cache key already).
-// trimEncoding: the FFmpeg settings --trim encodes its copy with. The cache
-// key is made from the file before it is trimmed, so a fingerprint of a copy
-// encoded another way (at 128 kbps, say) is not reused.
+// trimEncoding: the FFmpeg settings --trim cuts its copy with. The cache key
+// is made from the file before it is cut, so a fingerprint of a copy made
+// another way (encoded to MP3, say) is not reused.
 function fingerprintRecipe(result, audfprintDir, trimming, trimEncoding = null){
     const code = {}
     for(const name of FINGERPRINT_CODE){
