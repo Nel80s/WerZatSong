@@ -1608,8 +1608,8 @@ function channelCredits(index){
 
 // Ways of naming pklz that tell who made them, whatever their rows say.
 const NAMED_MAKERS = [
-    { pattern: /^WZS\d+\.pklz$/i, person: 'Mystic65' },
-    { pattern: /^WZS\d+-\d+\.pklz$/i, person: 'Numerophobe' },
+    { pattern: /^WZS(?:\d+|900001-900884)\.pklz$/i, person: 'Mystic65' },
+    { pattern: /^WZS(?!900001-900884\.)\d+-\d+\.pklz$/i, person: 'Numerophobe' },
     { pattern: /^Watzatsong-\d{8}-\d+\.pklz$/i, person: 'Numerophobe' }
 ]
 function namedMakersOf(name){
