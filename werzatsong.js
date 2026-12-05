@@ -194,13 +194,13 @@ const DEFAULT_QUERY_SHIFTS = 4             // query-side --shifts (2 for a quick
 const FAILED_PKLZS_FILE = join(consts.TEMP_FOLDER, '_failed_pklzs.txt') // written by scripts/audfprint.js
 const DEFAULT_MERGE_SHARD_FILES = 64       // source pklz files merged per output shard in --merge mode
 const DEFAULT_MERGE_MAX_DROPPED = 3        // % of hashes a merged shard may lose to full buckets before it is discarded
-const MAX_FILES_PER_SEARCH = 30            // amount
+const MAX_FILES_PER_SEARCH = 30            // amount, except in a search of .afpt and .afpk files alone (see loadSamples)
 const MAX_PREP_CONCURRENCY = 16            // upper bound for parallel ffmpeg/precompute workers
 const MUSICBRAINZ_MIN_SCORE = 60           // percentage
-const PROGRAM_VERSION = 'v3.1.2'
+const PROGRAM_VERSION = 'v3.2.0'
 const RESULTS_FOLDER = join(consts.LOGS_FOLDER, generateUnique())
 const WEBHOOK_SLEEP = 2                    // seconds between Discord posts (coarse rate limiting)
-const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped
+const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped (none in a search of .afpt and .afpk files alone)
 // Memory one matching thread needs at its peak, while it loads a database file:
 // every table inflates to ~424 MB, and libs/audfprint/hash_table.py inflates it
 // in place (about 460 MB at the peak). The rest is room for the matching
@@ -293,8 +293,10 @@ function firstStandalone(args){
     for(const arg of args){
         if(arg === '--')
             break
-        if(Object.hasOwn(STANDALONE_OPTIONS, arg))
-            return STANDALONE_OPTIONS[arg]
+        // --update and -u can take a word, also after an = (see opt_update).
+        const name = /^(--update|-u)=/.test(arg) ? arg.slice(0, arg.indexOf('=')) : arg
+        if(Object.hasOwn(STANDALONE_OPTIONS, name))
+            return STANDALONE_OPTIONS[name]
         // Short options written together, like -hv.
         if(/^-[a-z]{2,}$/i.test(arg))
             for(const letter of arg.slice(1))
@@ -302,6 +304,25 @@ function firstStandalone(args){
                     return STANDALONE_LETTERS[letter]
     }
     return null
+}
+// The fork typed after --update from-fork or from-fork-force: the word after
+// the word of --update, when it has a / and is not an option. scripts/update.js
+// turns it down after any other word. With --update typed more than once, the
+// one whose word is used (the last one that has a word). null when there is
+// none.
+function updateRepository(args){
+    let repository = null
+    for(let index = 0; index < args.length && args[index] !== '--'; index++){
+        const equals = /^(--update|-u)=/.test(args[index])
+        if(!equals && args[index] !== '--update' && args[index] !== '-u')
+            continue
+        const word = equals ? args[index].slice(args[index].indexOf('=') + 1) : args[index + 1]
+        if(word === undefined || word.trim() === '' || (!equals && word.startsWith('-')))
+            continue
+        const next = args[index + (equals ? 1 : 2)]
+        repository = next !== undefined && next.includes('/') && !next.startsWith('-') ? next : null
+    }
+    return repository
 }
 const commandArgs = hideBin(process.argv)
 const standalone = firstStandalone(commandArgs)
@@ -331,8 +352,9 @@ const parser = yargs(yargsArgs)
 .version('version', t('opt_version'), PROGRAM_VERSION)
 .alias('version', 'v')
 // Each of these does its job and stops, whatever else the command has (see
-// firstStandalone).
-.option('update', { alias: 'u', type: 'boolean', description: t('opt_update') })
+// firstStandalone). --update can take a word that says where from (see
+// scripts/update.js).
+.option('update', { alias: 'u', type: 'string', description: t('opt_update', { fork: consts.UPDATE_FORK_REPOSITORY, repository: consts.UPDATE_REPOSITORY }) })
 .option('check', { type: 'boolean', description: t('opt_check') })
 .option('folders', { type: 'boolean', description: t('opt_folders') })
 // Search modes
@@ -767,7 +789,11 @@ function parseModes(){
 }
 
 // What the input folder holds: audioFiles, the songs, and precomputedFiles,
-// the fingerprints and peak files.
+// the fingerprints and peak files. fingerprintsOnly: the folder holds .afpt
+// and .afpk files and no songs. Such a search has no limit on the number of
+// files, and its database files no time limit (see shardTimeoutSeconds): the
+// limits are there for the songs, which every file adds work for before the
+// matching stage, and for the other modes, which only read songs.
 function loadSamples(modes){
     const { audio: audioFiles, afpts, afpks, clashes } = readInputFolder(inputFolder)
     const precomputedFiles = [...afpts, ...afpks]
@@ -782,10 +808,11 @@ function loadSamples(modes){
     // together.
     if(clashes.length > 0)
         exit(t('duplicate_filename_collisions', { folder: inputFolder, files: clashes.map(clash => `- ${clash}\n`).join('') }))
+    const fingerprintsOnly = audioFiles.length === 0 && precomputedFiles.length > 0
     const totalFiles = audioFiles.length + precomputedFiles.length
-    if(modes.includes(Mode.AUDFPRINT) && totalFiles > MAX_FILES_PER_SEARCH)
+    if(modes.includes(Mode.AUDFPRINT) && !fingerprintsOnly && totalFiles > MAX_FILES_PER_SEARCH)
         exit(t('too_many_files_audfprint', { audfprint: Mode.AUDFPRINT, limit: MAX_FILES_PER_SEARCH, count: totalFiles }), Mode.AUDFPRINT)
-    return { audioFiles, precomputedFiles, originals: [...audioFiles, ...precomputedFiles] }
+    return { audioFiles, precomputedFiles, originals: [...audioFiles, ...precomputedFiles], fingerprintsOnly }
 }
 
 /* ---------------------------------------------------------------------------
@@ -1031,14 +1058,17 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
     }
 
     if(wantAfpt && precomputedFiles?.length > 0){
-        for(const precomputedFile of precomputedFiles){
+        // The peak files are turned into fingerprints side by side, as the
+        // songs are above: a search of them alone can have any number.
+        const peakCount = precomputedFiles.filter(file => extname(file).toLowerCase() === '.afpk').length
+        const concurrency = Math.max(1, Math.min(availableParallelism(), MAX_PREP_CONCURRENCY, peakCount))
+        const prepared = await runPool(precomputedFiles, concurrency, async precomputedFile => {
             const source = join(inputFolder, precomputedFile)
             const peaks = extname(precomputedFile).toLowerCase() === '.afpk'
             const problem = fingerprintProblem(source, peaks)
             if(problem){
                 warning(t(peaks ? 'afpk_unusable' : 'afpt_unusable', { file: precomputedFile, problem }), Mode.AUDFPRINT)
-                filesToProcess.failed.push(precomputedFile)
-                continue
+                return null
             }
             // Always ".afpt" in lower case: audfprint reads a query as a
             // fingerprint only when its name ends in exactly that, and tries
@@ -1054,17 +1084,23 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                     peakFile = join(consts.PROCESSED_FOLDER, `${trimExtension(precomputedFile)}.afpk`)
                     copyFileSync(source, peakFile)
                 }
-                if(await precomputeFile(env.PYTHON_COMMAND, peakFile, shifts, precomputedFile) === null){
-                    filesToProcess.failed.push(precomputedFile)
-                    continue
-                }
+                if(await precomputeFile(env.PYTHON_COMMAND, peakFile, shifts, precomputedFile) === null)
+                    return null
                 info(t('afpk_converted', { file: precomputedFile, afpt: basename(target), audfprint: Mode.AUDFPRINT }), Mode.AUDFPRINT)
             }
             else
                 copyFileSync(source, target)
+            return target
+        })
+        prepared.forEach((target, index) => {
+            const precomputedFile = precomputedFiles[index]
+            if(target === null){
+                filesToProcess.failed.push(precomputedFile)
+                return
+            }
             queryNames.set(trimExtension(precomputedFile), precomputedFile)
             filesToProcess.afpts.push(target)
-        }
+        })
     }
     return filesToProcess
 }
@@ -1152,7 +1188,7 @@ function setupAudfprint(folder){
  * ------------------------------------------------------------------------ */
 
 // timeoutSeconds: how long one database file may take before its matcher is
-// stopped. resumeFrom: a checkpoint of an earlier, unfinished attempt whose
+// stopped, 0 for no limit. resumeFrom: a checkpoint of an earlier, unfinished attempt whose
 // results the worker starts from (only the files it had not finished are in
 // temp/_pklzs.txt then).
 function audfprint(env, threads, { timeoutSeconds, resumeFrom = null } = {}){
@@ -2432,10 +2468,16 @@ function checkDiskSpace(){
 }
 
 // Between a minute and a day (the worker enforces the same range: longer
-// overflows Node's timers, which then fire at once).
-function shardTimeoutSeconds(){
+// overflows Node's timers, which then fire at once). 0, no time limit, for a
+// search of .afpt and .afpk files alone without --shard-timeout: the time a
+// database file takes grows with the number of files searched, which such a
+// search does not limit (see loadSamples).
+function shardTimeoutSeconds(fingerprintsOnly = false){
     const minutes = argv['shard-timeout']
-    const chosen = (!isNaN(minutes) && minutes > 0) ? minutes : DEFAULT_SHARD_TIMEOUT
+    const typed = !isNaN(minutes) && minutes > 0
+    if(fingerprintsOnly && !typed)
+        return 0
+    const chosen = typed ? minutes : DEFAULT_SHARD_TIMEOUT
     return Math.round(60 * Math.min(Math.max(chosen, 1), 24 * 60))
 }
 
@@ -2491,10 +2533,12 @@ function noteUnfinishedSearch(){
 // searches (fewer when resuming).
 // otherModes: { label, finished, done } when the other modes are searching at
 // the same time (see searchOtherModes in init), else null.
-async function runMatchingStage(env, { threads, queries, total, searching, resumeFrom = null, otherModes = null }){
+// fingerprintsOnly: the search has .afpt and .afpk files and no songs (see
+// shardTimeoutSeconds).
+async function runMatchingStage(env, { threads, queries, total, searching, resumeFrom = null, otherModes = null, fingerprintsOnly = false }){
     const matchStartedAt = Date.now()
     try {
-        await audfprint(env, threads, { timeoutSeconds: shardTimeoutSeconds(), resumeFrom })
+        await audfprint(env, threads, { timeoutSeconds: shardTimeoutSeconds(fingerprintsOnly), resumeFrom })
     }
     catch(error){
         // When the matching stage came second, the other modes had finished
@@ -2652,7 +2696,8 @@ async function resumeSearch(env, moveChoice){
         queries: state.queries.map(query => query.path),
         total: all.length,
         searching: remaining.length,
-        resumeFrom: checkpoint ? CHECKPOINT_FILE : null
+        resumeFrom: checkpoint ? CHECKPOINT_FILE : null,
+        fingerprintsOnly: state.fingerprintsOnly === true
     })
     return move ? { input: state.search.input, files: state.search.files, ...move } : null
 }
@@ -2705,8 +2750,13 @@ async function init(){
         if(value !== undefined && optionMeant(value) !== null && optionMeant(value) !== option)
             warning(t('option_in_value', { option: optionMeant(value), owner: option, value }))
     }
+    // The fork after --update from-fork goes with it (see updateRepository).
+    const repository = updateRepository(commandArgs)
+    const unusedWords = [...typedWords.dropped, ...argv._.map(String)]
+    if(repository !== null && unusedWords.includes(repository))
+        unusedWords.splice(unusedWords.indexOf(repository), 1)
     const strayWords = []
-    for(const word of [...typedWords.dropped, ...argv._.map(String)]){
+    for(const word of unusedWords){
         if(optionMeant(word) !== null)
             warning(t('option_ignored', { option: optionMeant(word), word }))
         else
@@ -2717,9 +2767,13 @@ async function init(){
     // Like --help and --version, --update, --check and --folders do their job
     // and stop, whatever else the command has: no folder emptied, no search.
     // The first one in the command is the one that runs.
-    const job = standalone ?? (argv.update ? 'update' : argv.check ? 'check' : argv.folders ? 'folders' : null)
+    const job = standalone ?? (argv.update !== undefined ? 'update' : argv.check ? 'check' : argv.folders ? 'folders' : null)
     if(job !== null){
-        const done = job === 'update' ? await require('./scripts/update').runUpdate({ noPrompt: Boolean(argv[RUN_OPTIONS.prompt]) })
+        // The word after --update, and the fork after it if there is one;
+        // typed twice, the last one that has a word.
+        const updateWord = [].concat(argv.update ?? []).map(String).filter(word => word.trim() !== '').pop() ?? ''
+        const updateWords = [updateWord, repository].filter(word => word !== null && word !== '').join(' ')
+        const done = job === 'update' ? await require('./scripts/update').runUpdate({ noPrompt: Boolean(argv[RUN_OPTIONS.prompt]), word: updateWords })
             : job === 'check' ? await runCheck({ splitCommand })
             : listDatabaseFolders()
         process.exitCode = done ? 0 : 1
@@ -2925,7 +2979,7 @@ async function init(){
             info(t('many_pklz_files_hint', { count: pklzCount }), Mode.AUDFPRINT)
     }
 
-    const { audioFiles, precomputedFiles, originals } = loadSamples(modes)
+    const { audioFiles, precomputedFiles, originals, fingerprintsOnly } = loadSamples(modes)
     const trimming = !isNaN(Number(trim)) && trim > 0
     const audfprintMode = modes.includes(Mode.AUDFPRINT)
     const tools = await checkTools(env, {
@@ -3048,9 +3102,11 @@ async function init(){
             // and what this one waits for.
             search: { input: inputFolder, modes: commandModes, running: modes, files: originals },
             move: moveModesChosen ? { modes: moveModesChosen, folder: moveFolder } : null,
+            // --resume keeps its time limit: none for .afpt and .afpk files alone.
+            fingerprintsOnly,
             finished: false
         })
-        await runMatchingStage(env, { threads, queries: afpts, total: pklzCount, searching: pklzCount, otherModes })
+        await runMatchingStage(env, { threads, queries: afpts, total: pklzCount, searching: pklzCount, otherModes, fingerprintsOnly })
     }
 
     reportWhereResultsAre()

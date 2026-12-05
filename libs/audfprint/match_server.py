@@ -15,6 +15,11 @@ matched by audfprint.do_cmd('match', ...). So the lines written for a file are
 the ones `audfprint.py match --dbase <file> <same options>` prints. The only
 difference: each query fingerprint (.afpt) is read once per process instead of
 once per database file, because the queries do not change during a search.
+That holds for the first QUERY_CACHE_MAX_BYTES of them: a search of thousands
+of fingerprints reads the others again for each database file, so that a
+matcher stays within the memory werzatsong.js counts per thread
+(MATCHER_PEAK_BYTES). Each one is read with numpy in one go (_read_hashes_fast),
+which gives the same values as hashes_load() far sooner.
 
 Usage:
     python match_server.py <audfprint.py match options, without --dbase>
@@ -86,16 +91,42 @@ if sys.platform == "win32":
 
 _read_hashes = audfprint_analyze.hashes_load
 _hashes_by_file = {}
+# The memory the kept query fingerprints may take in one matcher. 30 songs of
+# a few minutes take a few MB.
+QUERY_CACHE_MAX_BYTES = 64 << 20
+_cached_bytes = 0
+_HASH_RECORD_BYTES = 8  # audfprint_analyze.HASH_FMT, '<2i': time and hash
+
+
+def _read_hashes_fast(hashfilename):
+    """The array np.asarray() makes of hashes_load()'s list, read in one go
+    instead of one (time, hash) pair at a time: the same values, of the same
+    type. A file that is not a fingerprint goes to hashes_load(), which
+    raises its own error for it."""
+    with open(hashfilename, 'rb') as f:
+        data = f.read()
+    magic = audfprint_analyze.HASH_MAGIC
+    if data[:len(magic)] != magic:
+        return np.asarray(_read_hashes(hashfilename))
+    count = (len(data) - len(magic)) // _HASH_RECORD_BYTES
+    if count == 0:
+        return np.asarray([])
+    pairs = np.frombuffer(data, dtype='<i4', count=2 * count, offset=len(magic))
+    return pairs.reshape(count, 2).astype(np.int_)
 
 
 def _hashes_load_once(hashfilename):
-    """hashes_load() for a query fingerprint, read from disk only the first time.
-    Kept as the int64 array numpy makes of hashes_load()'s list anyway, so the
-    matcher sees the same values without converting the list on every file."""
+    """hashes_load() for a query fingerprint, read from disk only the first
+    time while the kept ones take less than QUERY_CACHE_MAX_BYTES. Kept as the
+    array numpy makes of hashes_load()'s list anyway, so the matcher sees the
+    same values without converting the list on every file."""
+    global _cached_bytes
     hashes = _hashes_by_file.get(hashfilename)
     if hashes is None:
-        hashes = np.asarray(_read_hashes(hashfilename))
-        _hashes_by_file[hashfilename] = hashes
+        hashes = _read_hashes_fast(hashfilename)
+        if _cached_bytes + hashes.nbytes <= QUERY_CACHE_MAX_BYTES:
+            _hashes_by_file[hashfilename] = hashes
+            _cached_bytes += hashes.nbytes
     return hashes
 
 

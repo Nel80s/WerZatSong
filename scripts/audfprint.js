@@ -43,7 +43,9 @@
  *
  * --timeout <seconds>: a shard whose matcher has not answered by then is
  * reported as failed and its matcher stopped (the next shard starts a new one),
- * instead of one hung Python holding up its worker for good.
+ * instead of one hung Python holding up its worker for good. --timeout 0 sets
+ * no limit: werzatsong.js gives it to a search of .afpt and .afpk files alone,
+ * which can have any number of them.
  */
 
 const dotenv = require('dotenv')
@@ -68,9 +70,10 @@ const CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.json')
 const CHECKPOINT_VERSION = 1
 const RESULTS_FLUSH_MS = 60_000 // keep the checkpoint roughly current without rewriting it per shard
 const STDERR_TAIL_BYTES = 4096
-// Between a minute and a day. Node's timers hold at most 2^31 - 1 ms (24.8
-// days) and fire at once when given more, which would fail every shard at once.
-const SHARD_TIMEOUT_MS = Math.min(Math.max(60, Number(argv.timeout) || 900), 24 * 60 * 60) * 1000
+// Between a minute and a day, or null for no limit (--timeout 0). Node's
+// timers hold at most 2^31 - 1 ms (24.8 days) and fire at once when given
+// more, which would fail every shard at once.
+const SHARD_TIMEOUT_MS = Number(argv.timeout) === 0 ? null : Math.min(Math.max(60, Number(argv.timeout) || 900), 24 * 60 * 60) * 1000
 
 const MATCH_SUFFIX = '.match.txt'
 
@@ -202,7 +205,7 @@ function matchFingerprint({ fingerprint, matchFile, trusted }, next){
             return resolve({ ok: false, error: state.reason })
         // A matcher that does not answer in time is stopped; the shard counts
         // as failed and the next one gets a fresh matcher.
-        const timer = setTimeout(() => {
+        const timer = SHARD_TIMEOUT_MS === null ? null : setTimeout(() => {
             if(state.pending?.fingerprint !== fingerprint)
                 return
             state.pending = null
