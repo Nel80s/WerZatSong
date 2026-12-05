@@ -49,6 +49,10 @@ const consts = {
     ACOUSTID_LOOKUP_ENDPOINT: 'https://api.acoustid.org/v2/lookup',
     ACOUSTID_TRACK_ENDPOINT: 'https://acoustid.org/track',
     AUDIOTAG_ENDPOINT: 'https://audiotag.info/api',
+    // The GitHub repositories --update takes the newest version from: the
+    // original one, or the fork with from-fork (see scripts/update.js).
+    UPDATE_REPOSITORY: 'Nel80s/WerZatSong',
+    UPDATE_FORK_REPOSITORY: 'LostwaveItalia/WerZatSong',
     // Folders
     // Where the PKLZ files are when DATABASE_FOLDER in .env is empty:
     // WerZatSong's own "database" folder, or any other folder, for example
