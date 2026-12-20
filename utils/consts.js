@@ -43,8 +43,6 @@ function envSetting(name){
 }
 
 const consts = {
-    // Limits
-    MAX_CORES_ALLOWED: 16, // the most threads one run uses
     // Endpoints
     ACOUSTID_LOOKUP_ENDPOINT: 'https://api.acoustid.org/v2/lookup',
     ACOUSTID_TRACK_ENDPOINT: 'https://acoustid.org/track',
@@ -76,7 +74,7 @@ const consts = {
     FPCALC_SCRIPT: join(ROOT_PATH, 'scripts', 'fpcalc.js'),
     MUSICBRAINZ_SCRIPT: join(ROOT_PATH, 'scripts', 'musicbrainz.js'),
     PKLZS_FILE: join(ROOT_PATH, 'temp', '_pklzs.txt'),
-    RESULTS_FILE: join(ROOT_PATH, 'temp', '_results.json'),
+    RESULTS_FILE: join(ROOT_PATH, 'temp', '_results.ndjson'),
     SHAZAM_SCRIPT: join(ROOT_PATH, 'scripts', 'shazam.py'),
     SHAZAM_SENT_FILE: join(ROOT_PATH, 'cache', 'shazam-sent.json')
 }

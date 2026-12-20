@@ -295,5 +295,3 @@ module.exports.setIdentity = setIdentity
 // Exposed so a caller that budgets the 2000-character limit can measure the
 // text as it will actually be sent.
 module.exports.neutraliseMentions = neutraliseMentions
-// For tests: forget earlier failures, as a new run does.
-module.exports.resetFailureCount = () => { failedPostsInARow = 0 }

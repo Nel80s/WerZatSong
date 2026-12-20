@@ -16,14 +16,21 @@
  *     assignMatchFiles);
  *   - each finished shard prints "(n/total) Analysis completed for: <shard>".
  *
- * Output: temp/_results.json (all matches) and temp/_failed_pklzs.txt (one
- * "<path>\t<reason>" line per shard that could not be matched), plus
- * temp/_checkpoint.json: the shards finished so far and their results, written
- * between shards about once a minute (less often once it is large), so
- * werzatsong.js --resume can carry on after a crash or cancel (--resume-from
- * <checkpoint> starts from one; the shard list then holds only the shards still
- * to do). Both JSON files are written a few thousand entries per line (see
- * utils/bigjson.js), _results.json only when the search starts and ends.
+ * Output: temp/_results.ndjson and temp/_failed_pklzs.txt (one
+ * "<path>\t<reason>" line per shard that could not be matched).
+ * _results.ndjson has one match per line, as JSON: a query, a song of a
+ * database file, how well they matched, the hashes of the pair's strongest
+ * other alignment (second_hashes, from the same line as the aligned hashes
+ * kept), how many of the shard's lines named that pair (counter) and the
+ * database file (pklz_path). Each finished shard's matches are added at its
+ * end, so the file never has to be held or written whole, whatever its size.
+ * temp/_checkpoint.ndjson gets one line for each shard once its matches are
+ * in: the shard, its error if it failed, and the length of _results.ndjson
+ * after it. While the search runs, lines are only added to it. werzatsong.js
+ * --resume carries on from it after a crash or cancel: --resume-from
+ * <checkpoint> cuts _results.ndjson back to the length its last whole line
+ * names and starts from there, the shard list then holding only the shards
+ * still to do.
  *
  * Load speed: checksums are verified once.
  * Every .pklz is a gzip file, and verifying its CRC32 costs about a quarter
@@ -51,12 +58,11 @@
 const dotenv = require('dotenv')
 const { spawn } = require('node:child_process')
 const cluster = require('node:cluster')
-const { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require('node:fs')
+const { appendFileSync, closeSync, createReadStream, existsSync, ftruncateSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const readline = require('node:readline')
 const { hideBin } = require('yargs/helpers')
 const yargs = require('yargs/yargs')
-const { readObjectLines, writeObjectLines } = require('../utils/bigjson')
 const consts = require('../utils/consts')
 const { t } = require('../utils/i18n')
 
@@ -66,9 +72,9 @@ dotenv.config({ path: consts.ENV_FILE })
 const { argv } = yargs(hideBin(process.argv))
 
 const FAILED_FILE = join(consts.TEMP_FOLDER, '_failed_pklzs.txt')
-const CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.json')
-const CHECKPOINT_VERSION = 1
-const RESULTS_FLUSH_MS = 60_000 // keep the checkpoint roughly current without rewriting it per shard
+const CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.ndjson')
+const CHECKPOINT_VERSION = 3
+const APPEND_CHUNK_BYTES = 1 << 20
 const STDERR_TAIL_BYTES = 4096
 // Between a minute and a day, or null for no limit (--timeout 0). Node's
 // timers hold at most 2^31 - 1 ms (24.8 days) and fire at once when given
@@ -255,36 +261,84 @@ function runWorker(){
  * Primary side
  * ------------------------------------------------------------------------ */
 
-// fingerprint: the database file's path, kept with each match (pklz_path) so
-// werzatsong.js can look up who made it.
-async function readMatches(resultsFile, basenameFingerprint, into, fingerprint){
+// Writes all of text at the end of the results file (results: { fd, size },
+// size being where the file ends). Every write names its position: Windows
+// cannot cut back a file opened for appending, so it is opened for writing.
+function writeAll(results, text){
+    const bytes = Buffer.from(text, 'utf-8')
+    let offset = 0
+    while(offset < bytes.length){
+        const written = writeSync(results.fd, bytes, offset, bytes.length - offset, results.size)
+        offset += written
+        results.size += written
+    }
+}
+
+// Adds one shard's matches at the end of the results file (see writeAll).
+// audfprint writes the matches of one query together, and can name a song of
+// the database file several times for it (at other offsets): those lines
+// become one match with the most aligned hashes, counter saying how many
+// there were. fingerprint: the database file's path, kept with each match
+// (pklz_path) so werzatsong.js can look up who made it. On an error, the
+// results file is cut back to where it was, so a shard is either all in or
+// not at all.
+async function appendMatches(resultsFile, basenameFingerprint, results, fingerprint){
     if(!existsSync(resultsFile))
         return
+    const startedAt = results.size
     let unreadable = 0
-    const lines = readline.createInterface({ input: createReadStream(resultsFile, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
-        if(!line.startsWith('{'))
-            continue
-        let parsed
-        try { parsed = JSON.parse(line) }
-        catch { unreadable += 1; continue } // a match killed mid-write can leave half a line
-        const uniqueKey = `${parsed.input_file}:${parsed.matched_file}:${basenameFingerprint}`
-        const existing = into[uniqueKey]
-        if(!existing)
-            into[uniqueKey] = { ...parsed, counter: 1, pklz_path: fingerprint }
-        else {
-            if(parsed.common_hashes > existing.common_hashes){
-                existing.common_hashes = parsed.common_hashes
-                existing.total_hashes = parsed.total_hashes
-                existing.match_time = parsed.match_time
-                existing.rank_position = parsed.rank_position
-                existing.pklz_path = fingerprint
+    let query = null
+    let pairs = new Map()
+    let chunk = ''
+    const flushQuery = () => {
+        for(const match of pairs.values()){
+            chunk += `${JSON.stringify(match)}\n`
+            if(chunk.length >= APPEND_CHUNK_BYTES){
+                writeAll(results, chunk)
+                chunk = ''
             }
-            existing.counter += 1
         }
+        pairs = new Map()
+    }
+    try {
+        const lines = readline.createInterface({ input: createReadStream(resultsFile, { encoding: 'utf-8' }), crlfDelay: Infinity })
+        for await(const line of lines){
+            if(!line.startsWith('{'))
+                continue
+            let parsed
+            try { parsed = JSON.parse(line) }
+            catch { unreadable += 1; continue } // a match killed mid-write can leave half a line
+            if(parsed.input_file !== query){
+                flushQuery()
+                query = parsed.input_file
+            }
+            const existing = pairs.get(parsed.matched_file)
+            if(!existing)
+                pairs.set(parsed.matched_file, { ...parsed, counter: 1, pklz_path: fingerprint })
+            else {
+                if(parsed.common_hashes > existing.common_hashes){
+                    existing.common_hashes = parsed.common_hashes
+                    existing.total_hashes = parsed.total_hashes
+                    existing.match_time = parsed.match_time
+                    existing.rank_position = parsed.rank_position
+                    existing.second_hashes = parsed.second_hashes
+                }
+                existing.counter += 1
+            }
+        }
+        flushQuery()
+        writeAll(results, chunk)
+    }
+    catch(error){
+        try {
+            ftruncateSync(results.fd, startedAt)
+            results.size = startedAt
+        }
+        catch { /* the checkpoint still names the length to go back to */ }
+        throw error
     }
     try { unlinkSync(resultsFile) }
-    catch { /* already gone; nothing to fold in twice */ }
+    catch { /* already gone; nothing to add twice */ }
     if(unreadable > 0)
         // stderr, so the orchestrator shows it as a warning: matches were lost
         console.error(t('worker_unreadable_lines', { count: unreadable, file: basenameFingerprint }))
@@ -299,13 +353,8 @@ function sleepSync(ms){
 // a file another program has open (Defender scanning it, an editor, a backup
 // tool), so the rename is retried for about two seconds before it gives up.
 function writeAtomically(path, text){
-    replaceAtomically(path, partial => writeFileSync(partial, text, 'utf-8'))
-}
-
-// The same for a file that write(partialPath) writes.
-function replaceAtomically(path, write){
     const partial = `${path}.partial`
-    write(partial)
+    writeFileSync(partial, text, 'utf-8')
     for(let attempt = 1; ; attempt++){
         try {
             renameSync(partial, path)
@@ -319,19 +368,36 @@ function replaceAtomically(path, write){
     }
 }
 
-// --resume-from: the checkpoint of an earlier attempt at this search. Its
-// results are the starting point, and its finished shards stay finished:
-// failed ones stay failed too, because whatever they printed before failing
-// is already in the results and searching them again would count it twice.
+// --resume-from: the checkpoint of an earlier attempt at this search, a line
+// { version } and then a line { fingerprint, error, ndjsonBytes } for each
+// shard it finished. Its finished shards stay finished, and the results file
+// is cut back to the length of its last line: whatever a shard being matched
+// at the stop added is taken out, as that shard is searched again. A line cut
+// short by the stop ends it, and what follows such a line is left out too.
+// Failed shards stay failed, because whatever they printed before failing is
+// already in the results and searching them again would count it twice.
+// Returns { done, ndjsonBytes, text: the lines that count }.
 function readCheckpoint(path){
     try {
-        // Read entry by entry (see utils/bigjson.js): the results it holds can
-        // be bigger than the longest string Node can hold.
-        const results = {}
-        const checkpoint = readObjectLines(path, (key, value) => { results[key] = value }, { entriesKey: 'results' })
-        if(checkpoint.version !== CHECKPOINT_VERSION || !Array.isArray(checkpoint.done))
+        const bytes = readFileSync(path)
+        let end = bytes.indexOf(0x0a)
+        const head = end < 0 ? null : JSON.parse(bytes.toString('utf-8', 0, end))
+        if(head?.version !== CHECKPOINT_VERSION)
             throw new Error(t('checkpoint_wrong_version'))
-        return { ...checkpoint, results }
+        end += 1
+        const done = []
+        let ndjsonBytes = 0
+        for(let next = bytes.indexOf(0x0a, end); next >= 0; next = bytes.indexOf(0x0a, end)){
+            let entry = null
+            try { entry = JSON.parse(bytes.toString('utf-8', end, next)) }
+            catch { break }
+            if(typeof entry?.fingerprint !== 'string' || !Number.isSafeInteger(entry.ndjsonBytes) || entry.ndjsonBytes < ndjsonBytes)
+                break
+            done.push({ fingerprint: entry.fingerprint, error: typeof entry.error === 'string' ? entry.error : null })
+            ndjsonBytes = entry.ndjsonBytes
+            end = next + 1
+        }
+        return { done, ndjsonBytes, text: bytes.toString('utf-8', 0, end) }
     }
     catch(error){
         console.error(t('resume_from_failed', { file: path, error: error.message }))
@@ -387,72 +453,82 @@ function runPrimary(){
     }
     const matchFiles = new Map(tasks.map(task => [task.fingerprint, task.matchFile]))
     const total = fingerprints.length
-    const earlier = argv['resume-from'] ? readCheckpoint(String(argv['resume-from'])) : { done: [], results: {} }
-    const results = earlier.results
-    // { fingerprint, error } for every shard folded in, this attempt or earlier ones.
-    const done = [...earlier.done]
-    const failures = done.filter(entry => entry.error).map(({ fingerprint, error }) => ({ fingerprint, error }))
-    const wholeSearch = total + done.length
+    const earlier = argv['resume-from']
+        ? readCheckpoint(String(argv['resume-from']))
+        : { done: [], ndjsonBytes: 0, text: `${JSON.stringify({ version: CHECKPOINT_VERSION })}\n` }
+    // { fingerprint, error } for every shard earlier attempts finished.
+    const failures = earlier.done.filter(entry => entry.error).map(({ fingerprint, error }) => ({ fingerprint, error }))
+    const wholeSearch = total + earlier.done.length
     let finished = 0
     let exiting = false
-    let dirty = false
 
-    writeObjectLines(consts.RESULTS_FILE, results)
+    // A new search starts the results file empty; a resumed one cuts it back
+    // to the checkpoint's length, and stops when it is shorter than that.
+    const results = { fd: null, size: 0 }
+    try {
+        results.fd = openSync(consts.RESULTS_FILE, earlier.ndjsonBytes > 0 ? 'r+' : 'w')
+        const size = fstatSync(results.fd).size
+        if(size < earlier.ndjsonBytes)
+            throw new Error(t('resume_results_shorter', { file: basename(consts.RESULTS_FILE), size, expected: earlier.ndjsonBytes }))
+        ftruncateSync(results.fd, earlier.ndjsonBytes)
+        results.size = earlier.ndjsonBytes
+    }
+    catch(error){
+        console.error(t('resume_from_failed', { file: String(argv['resume-from'] || consts.RESULTS_FILE), error: error.message }))
+        process.exit(1)
+    }
     writeFileSync(FAILED_FILE, '', 'utf-8')
 
-    // Only ever called between two folds (from the fold chain or after it), so
-    // the checkpoint's shard list and results always describe the same shards.
-    // Both are written line by line (utils/bigjson.js): as one string, the
-    // results of a large search can outgrow the longest string Node can hold
-    // (about 512 MB), and the save would fail with "Invalid string length".
-    const saveResults = () => replaceAtomically(consts.RESULTS_FILE, partial => writeObjectLines(partial, results))
-    const saveCheckpoint = () => replaceAtomically(CHECKPOINT_FILE, partial =>
-        writeObjectLines(partial, results, { head: { version: CHECKPOINT_VERSION, done }, entriesKey: 'results' }))
-    // While the search runs only the checkpoint is kept current: --resume
-    // reads it, and _results.json is written when the search ends. A save
-    // takes longer the more results there are, so the next one waits at least
-    // ten times as long as the last one took.
-    let nextSave = 0
-    const writeResults = () => {
-        const started = Date.now()
-        saveCheckpoint()
-        dirty = false
-        nextSave = Date.now() + 10 * (Date.now() - started)
+    // The checkpoint starts with the lines that count (see readCheckpoint),
+    // then gets a line for each shard once its matches are in, so its last
+    // line and the results file always describe the same shards. A line that
+    // cannot be added waits for the next shard, in order, so none is skipped,
+    // and a failure costs that update, never the search. Without its first
+    // line it would be unreadable, so then nothing more is added to it.
+    let checkpointOn = true
+    try { writeAtomically(CHECKPOINT_FILE, earlier.text) }
+    catch(error){
+        console.error(t('checkpoint_update_failed', { error: error.message }))
+        checkpointOn = false
     }
-    // A save that fails costs that save, never the search: the next one tries
-    // again, and the end of the run tries harder. An exception here must not
-    // reject the fold chain, which nothing catches.
-    const saveProgress = () => {
-        try { writeResults() }
-        catch(error){ console.error(t('results_save_retry', { error: error.message })) }
+    let unwritten = ''
+    let warned = false
+    const writeCheckpoint = () => {
+        if(!checkpointOn || unwritten === '')
+            return
+        try {
+            appendFileSync(CHECKPOINT_FILE, unwritten, 'utf-8')
+            unwritten = ''
+            warned = false
+        }
+        catch(error){
+            if(!warned)
+                console.error(t('checkpoint_update_failed', { error: error.message }))
+            warned = true
+        }
     }
 
-    // Folding results in is serialised: each shard's file is read completely and
-    // merged before the next one starts, and the run ends only after the last.
+    // Adding results is serialised: each shard's file is read completely and
+    // added before the next one starts, and the run ends only after the last.
     let foldChain = Promise.resolve()
     const fold = (fingerprint, error) => {
         const basenameFingerprint = basename(fingerprint)
         foldChain = foldChain
-            .then(() => readMatches(matchFiles.get(fingerprint), basenameFingerprint, results, fingerprint))
+            .then(() => appendMatches(matchFiles.get(fingerprint), basenameFingerprint, results, fingerprint))
             .then(() => {
-                done.push({ fingerprint, error: error || null })
-                dirty = true
+                unwritten += `${JSON.stringify({ fingerprint, error: error || null, ndjsonBytes: results.size })}\n`
+                writeCheckpoint()
             })
             .catch(readError => {
-                // Part of its rows may be in: it must not be searched again on resume.
-                const reason = t('shard_results_unreadable_reason', { error: readError.message })
+                // Nothing of it is in the results: left out of the finished
+                // shards, so --resume searches it again.
                 console.error(t('shard_results_unreadable', { file: basenameFingerprint, error: readError.message }))
-                done.push({ fingerprint, error: error || reason })
                 if(!error)
-                    failures.push({ fingerprint, error: reason })
-                dirty = true
+                    failures.push({ fingerprint, error: t('shard_results_unreadable_reason', { error: readError.message }) })
             })
         return foldChain
     }
-    const flushTimer = setInterval(() => {
-        foldChain = foldChain.then(() => { if(dirty && Date.now() >= nextSave) saveProgress() })
-        saveVerified()
-    }, RESULTS_FLUSH_MS)
+    const flushTimer = setInterval(saveVerified, 60_000)
 
     const finishIfDone = async () => {
         if(exiting || finished < total)
@@ -460,24 +536,9 @@ function runPrimary(){
         exiting = true
         await foldChain
         clearInterval(flushTimer)
-        // werzatsong.js reads the results from this file, so it has to land.
-        let saved = false
-        for(let attempt = 1; attempt <= 5 && !saved; attempt++){
-            try {
-                saveResults()
-                saved = true
-            }
-            catch(error){
-                console.error(t('results_save_attempt', { attempt, attempts: 5, error: error.message }))
-                if(attempt < 5)
-                    await new Promise(resolve => setTimeout(resolve, 3000))
-            }
-        }
-        // The final checkpoint only matters if werzatsong.js dies before it has
-        // reported, and an older one still resumes correctly: worth a try, not
-        // worth failing the run over.
-        try { saveCheckpoint() }
-        catch(error){ console.error(t('checkpoint_update_failed', { error: error.message })) }
+        writeCheckpoint()
+        try { closeSync(results.fd) }
+        catch { /* written with every shard: nothing is left to flush */ }
         saveVerified()
         if(failures.length > 0){
             try { writeAtomically(FAILED_FILE, failures.map(({ fingerprint, error }) => `${fingerprint}\t${error}`).join('\n') + '\n') }
@@ -486,7 +547,7 @@ function runPrimary(){
         }
         for(const worker of Object.values(cluster.workers))
             worker.kill()
-        process.exit(saved ? 0 : 1)
+        process.exit(0)
     }
 
     const recordFailure = (fingerprint, error) => {

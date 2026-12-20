@@ -5,15 +5,16 @@
  *
  * The input folder holds audio files, which every mode reads in their own
  * format, audfprint fingerprints (.afpt) and audfprint peak files (.afpk),
- * which are turned into fingerprints. The files there are never changed.
- * Only Audfprint mode searches .afpt and .afpk files.
+ * which are turned into fingerprints, directly or in folders inside it. The
+ * files there are never changed. Only Audfprint mode searches .afpt and
+ * .afpk files.
  * After a search, --move-searched moves the files it searched into a new
  * "searched/<run>" folder inside the input folder, or into the folder it
- * names.
+ * names, each one in the folders it was in.
  */
 
 const { constants, copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } = require('node:fs')
-const { dirname, extname, isAbsolute, join, relative, resolve, sep } = require('node:path')
+const { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } = require('node:path')
 const { homedir } = require('node:os')
 const { isMerged, listPklz } = require('./database')
 const { trimExtension } = require('./helpers')
@@ -24,6 +25,10 @@ const SEARCHED_FOLDER = 'searched'
 
 const isFile = path => {
     try { return statSync(path).isFile() }
+    catch { return false }
+}
+const isFolder = path => {
+    try { return statSync(path).isDirectory() }
     catch { return false }
 }
 
@@ -41,32 +46,57 @@ function folderFromArgument(value, base = process.cwd()){
     return resolve(base, expanded)
 }
 
-// Whether path is folder or inside it. Links are followed, and on Windows
-// and macOS, whose disks normally ignore case, case is ignored too.
+// A path as the disk sees it, to compare with others: links are followed,
+// and on Windows and macOS, whose disks normally ignore the case of letters,
+// so does the comparison.
+function diskPath(path){
+    let real
+    try { real = realpathSync.native(path) }
+    catch { real = resolve(path) }
+    return process.platform === 'linux' ? real : real.toLowerCase()
+}
+
+// Whether path is folder or inside it (see diskPath).
 function isInside(folder, path){
-    const real = target => {
-        try { return realpathSync.native(target) }
-        catch { return resolve(target) }
-    }
-    const fold = text => process.platform === 'linux' ? text : text.toLowerCase()
-    const inside = relative(fold(real(folder)), fold(real(path)))
+    const inside = relative(diskPath(folder), diskPath(path))
     return inside === '' || (inside.split(/[\\/]/)[0] !== '..' && !isAbsolute(inside))
 }
 
 /*
- * What the input folder holds:
- * - audio: audio file names.
- * - afpts: fingerprint file names.
- * - afpks: peak file names.
- * - clashes: groups of files whose names differ only in the extension, as
- *   "a.mp3 / a.flac": their fingerprints, results and answers would all go
- *   by the same name. Compared without case, because on Windows and macOS
- *   "a.mp3" and "A.mp3" are the same file.
+ * What the input folder holds, in it and in the folders inside it at any
+ * depth, each file as its path from the input folder with "/" between the
+ * folders ("live/song.mp3"):
+ * - audio: audio files.
+ * - afpts: fingerprint files.
+ * - afpks: peak files.
+ * - names: the name each of them is searched by (see searchNames).
+ * Left out: files and folders whose names start with a dot, every folder
+ * named "searched" in any case (where --move-searched puts the files), the
+ * folders of skip and folders that cannot be read.
  */
-function readInputFolder(folder){
-    // Not hidden files: macOS leaves "._<name>" copies of every file on
-    // drives formatted for Windows, with the same extension.
-    const names = readdirSync(folder).filter(name => !name.startsWith('.') && isFile(join(folder, name)))
+function readInputFolder(folder, skip = []){
+    const skipped = new Set(skip.filter(Boolean).map(diskPath))
+    const seen = new Set([diskPath(folder)])
+    const names = []
+    const read = (at, prefix) => {
+        // Not names that start with a dot: macOS leaves "._<name>" copies of
+        // every file on drives formatted for Windows, with the same extension.
+        for(const name of readdirSync(at).filter(name => !name.startsWith('.'))){
+            const path = join(at, name)
+            if(isFile(path)){
+                names.push(`${prefix}${name}`)
+                continue
+            }
+            // A folder that links lead to more than once is read once.
+            const key = diskPath(path)
+            if(name.toLowerCase() === SEARCHED_FOLDER || skipped.has(key) || seen.has(key) || !isFolder(path))
+                continue
+            seen.add(key)
+            try { read(path, `${prefix}${name}/`) }
+            catch { /* a folder that cannot be read is left out */ }
+        }
+    }
+    read(folder, '')
     const kind = name => {
         const extension = extname(name).toLowerCase()
         return extension === '.afpt' ? 'afpt' : extension === '.afpk' ? 'afpk' : AUDIO_EXTENSIONS.has(extension) ? 'audio' : null
@@ -74,13 +104,64 @@ function readInputFolder(folder){
     const audio = names.filter(name => kind(name) === 'audio')
     const afpts = names.filter(name => kind(name) === 'afpt')
     const afpks = names.filter(name => kind(name) === 'afpk')
-    const byBase = new Map()
-    for(const name of [...audio, ...afpts, ...afpks]){
-        const base = trimExtension(name).toLowerCase()
-        byBase.set(base, [...(byBase.get(base) || []), name])
+    return { audio, afpts, afpks, names: searchNames([...audio, ...afpts, ...afpks]) }
+}
+
+// The longest name, in bytes, that searchNames makes by putting folders in
+// front of a file name: every name for the disk can have 255, and Windows
+// programs can fail on whole paths of more than 260 characters.
+const NAME_BYTES = 100
+
+/*
+ * The name each file of files (paths from the input folder) is searched by.
+ * Its fingerprint, copies, results and answers are named after it without the
+ * extension, so no two names can be the same, whatever their capital letters
+ * (on Windows and macOS "a.mp3" and "A.mp3" are the same file):
+ * - a file whose name no other file has keeps it;
+ * - otherwise, a file directly in the input folder keeps it, and one in a
+ *   folder gets its folders in front, the nearest first, as many as fit in
+ *   NAME_BYTES ("live/song.mp3" is "live - song.mp3"); when even the nearest
+ *   one does not fit, it is cut short;
+ * - a name still taken gets a number ("song (2).flac").
+ */
+function searchNames(files){
+    const key = name => trimExtension(name).toLowerCase()
+    const shared = new Map()
+    for(const file of files)
+        shared.set(key(basename(file)), (shared.get(key(basename(file))) || 0) + 1)
+    const names = new Map()
+    const taken = new Set()
+    for(const file of files.filter(file => shared.get(key(basename(file))) === 1)){
+        names.set(file, basename(file))
+        taken.add(key(basename(file)))
     }
-    const clashes = [...byBase.values()].filter(group => group.length > 1).map(group => group.join(' / '))
-    return { audio, afpts, afpks, clashes }
+    const rest = files.filter(file => !names.has(file))
+    const fits = name => Buffer.byteLength(name) <= NAME_BYTES
+    for(const file of [...rest.filter(file => !file.includes('/')), ...rest.filter(file => file.includes('/'))]){
+        const own = basename(file)
+        let name = own
+        for(const folder of file.split('/').slice(0, -1).reverse()){
+            if(fits(`${folder} - ${name}`)){
+                name = `${folder} - ${name}`
+                continue
+            }
+            if(name === own){
+                const letters = Array.from(folder)
+                while(letters.length > 0 && !fits(`${letters.join('').trimEnd()} - ${own}`))
+                    letters.pop()
+                if(letters.join('').trim() !== '')
+                    name = `${letters.join('').trimEnd()} - ${own}`
+            }
+            break
+        }
+        const extension = extname(name)
+        const base = name.slice(0, name.length - extension.length)
+        for(let number = 2; taken.has(key(name)); number++)
+            name = `${base} (${number})${extension}`
+        names.set(file, name)
+        taken.add(key(name))
+    }
+    return names
 }
 
 // Where --move-searched puts the files: the folder it names, or a new
@@ -210,8 +291,11 @@ function moveFile(from, to, { rename = renameSync } = {}){
 
 /*
  * Moves the files a search searched from the input folder into folder,
- * making it when needed. Returns { folder, moved: [{ name, as }], failed:
- * [{ name, error }] }; as is the name the file has there.
+ * making it when needed. A file from a folder inside the input folder goes
+ * into the same folders there ("live/song.mp3" into "<folder>/live"), and
+ * the folders it leaves empty in the input folder are taken away. Returns
+ * { folder, moved: [{ name, as }], failed: [{ name, error }] }; as is the
+ * name the file has there.
  */
 function moveSearched(inputFolder, names, folder, { rename = renameSync } = {}){
     const moved = []
@@ -221,14 +305,17 @@ function moveSearched(inputFolder, names, folder, { rename = renameSync } = {}){
         if(!existsSync(from))
             continue
         try {
-            makeFolders(folder)
             const as = freeName(folder, name)
+            makeFolders(dirname(join(folder, as)))
             moveFile(from, join(folder, as), { rename })
             moved.push({ name, as })
         }
         catch(error){
             failed.push({ name, error: error.message })
+            continue
         }
+        if(name.includes('/'))
+            removeEmptyFolders(dirname(from), join(inputFolder, name.split('/')[0]))
     }
     return { folder, moved, failed }
 }

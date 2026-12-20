@@ -14,7 +14,7 @@
  */
 
 const { readFileSync, writeFileSync } = require('node:fs')
-const { join, relative, resolve, sep } = require('node:path')
+const { relative, resolve, sep } = require('node:path')
 // Before anything reads the arguments (utils/i18n.js does, for --language):
 // "D:\my pklz\" typed in quotes on Windows arrives glued to the options after
 // it, and option names can be typed in any case (see utils/helpers.js). And
@@ -29,7 +29,7 @@ const CREDITS_OPTIONS = ['list', 'sheet', 'report', 'out', 'force', 'fresh', 'sa
 normalizeOptionNames(process.argv, CREDITS_OPTIONS, 'l')
 const consts = require('../utils/consts')
 const credits = require('../utils/credits')
-const { creditsLookup, databasePklz, entryKey, fillLogCredits, formatCreditLine, isEmpty, loadCredits, matchedFileOf, pklzOf, resultFiles, syncSheet } = credits
+const { creditsLookup, databasePklz, entryKey, fillLogCredits, formatCreditLine, isEmpty, loadCredits, matchesOf, resultFiles, syncSheet } = credits
 const { buildIndex, channelCredits, creditsOfRows, familyOf, folderFamilyOf, isNumberOnly, isRootFolder, nameKey, OWN_FOLDER_PARENTS, nameStem, peopleWithCertainty, readSheetPaths, readTabs, sheetCredits, sheetMakersOf, sheetRowsFor } = require('../utils/creditsRules')
 const { creditFileTarget, endsInSeparator, writeCreditFile } = require('../utils/creditFiles')
 const { isFolder, listPklz } = require('../utils/database')
@@ -780,19 +780,13 @@ async function update(args){
 
 
 // Entries of earlier audfprint result files: (pklz name, matched song path),
-// in whichever language they were written. The song path can name the exact
-// channel the song came from.
+// in whichever language and layout they were written, tables of a search
+// included. The song path can name the exact channel the song came from.
 function entriesFromLogs(folder){
     const entries = new Map()
-    for(const path of resultFiles(folder)){
-        const lines = readFileSync(path, 'utf-8').split(/\r?\n/)
-        lines.forEach((line, i) => {
-            const pklzName = pklzOf(line)
-            const matchedFile = matchedFileOf(lines[i + 1] || '')
-            if(pklzName && matchedFile)
-                entries.set(`${pklzName}\u0000${matchedFile}`, { pklzName, matchedFile })
-        })
-    }
+    for(const path of resultFiles(folder))
+        for(const { pklzName, matchedFile } of matchesOf(readFileSync(path, 'utf-8')))
+            entries.set(`${pklzName}\u0000${matchedFile}`, { pklzName, matchedFile })
     return [...entries.values()]
 }
 

@@ -32,8 +32,6 @@ The next time WerZatSong runs, it finds the file, and `--language Esperanto` (or
 
 - **Line breaks** (`\n`): keep the same number of lines as the English text.
 
-- **`decimal_separator`** is the mark WerZatSong writes between the whole part and the decimals of the numbers it fills in: `.` in English (`1.5 GB`), `,` in Italian (`1,5 GB`). It takes the one the language uses.
-
 - **Names of options, commands, files and folders** (`--audfprint`, `npm install`, `logs`, `.env`) stay in English.
 
 - **Backslashes and quotes inside a text** are written as `\\` and `\"` in these files: `"D:\\my songs\\"` shows up as `"D:\my songs\"`. Keep them that way, or the file can't be read.
@@ -52,7 +50,7 @@ The next time WerZatSong runs, it finds the file, and `--language Esperanto` (or
 
 The Audfprint result files start with a legend (the keys starting with `log_legend_`) that is laid out in columns. Keep every `:` lined up under the one above it, and start the lines that continue an explanation right under the text after the `:`, using spaces.
 
-Each entry in those files is made from `format_match_entry` (its first line) and the `credits_` keys (its third line). The labels, **VERY STRONG,** **STRONG,** **PROBABLE,** **BORDERLINE** and **NO MATCH,** are `label_very_strong`, `label_strong`, `label_probable`, `label_borderline` and `label_no_match`. The parts of the credits line are joined with ` | `, so ` | ` can't be used inside them. Each part ends with where its names come from, written with `credits_source` and one of the `credits_source_` keys, so every source has to be worded differently from the others. The file names and paths in an entry come from the database and are never translated.
+Each entry in those files is made from `format_match_entry` (its first line) and the `credits_` keys (its third line). In `!summary`, with `--summary-order strongest` and `--log verbose`, a line made from `summary_song_line` comes before each entry and names the song searched. The labels, **VERY STRONG,** **STRONG,** **PROBABLE,** **BORDERLINE** and **NO MATCH,** are `label_very_strong`, `label_strong`, `label_probable`, `label_borderline` and `label_no_match`. The parts of the credits line are joined with ` | `, and with `; ` in the one-line entries of `--log compact` and in the tables, so neither can be used inside them. Each part ends with where its names come from, written with `credits_source` and one of the `credits_source_` keys, so every source has to be worded differently from the others. The file names and paths in an entry come from the database and are never translated.
 
 When the credits are updated, WerZatSong fills in what was missing in earlier result files in every language it has, by recognizing these texts. Once a translation is in use, changing its `credits_` texts means result files written before the change won't be updated anymore.
 

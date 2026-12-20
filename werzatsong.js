@@ -1,8 +1,6 @@
-/*
+ /*
  * WerZatSong: the main program.
- * Based on https://github.com/Nel80s/WerZatSong by Nel, with contributions
- * from Numerophobe, AzureBlast and Mystic65. Reworked by some random account
- * and EierkuchenHD.
+ * https://github.com/Nel80s/WerZatSong
  *
  * SEARCHING
  *  - Each input file is fingerprinted with audfprint precompute in a
@@ -44,14 +42,29 @@
  *                 audfprint's README, more than 5-6 aligned hashes usually
  *                 means a true match)
  *      raw      = all common hashes before time filtering
- *      cons%    = aligned / raw (random chance stays under about 1%)
- *    A ladder of eight thresholds on aligned hashes and consistency gives each
- *    match a label (very strong, strong, probable, borderline), and nothing
- *    under 2% consistency is posted (see the thresholds below).
- *  - Each input gets one result file: a .txt log with a legend and the same
- *    entry layout as the Discord messages.
- *  - A ranked summary per query and the time each phase took are printed at
- *    the end of the run.
+ *      cons%    = aligned / raw
+ *    Two ladders give each match its label (see the thresholds below):
+ *    ladder 1 the matches (very strong, strong, probable), ladder 2 the
+ *    borderline candidates worth a look by hand.
+ *  - scripts/audfprint.js writes every match to temp/_results.ndjson as it
+ *    goes, one line each, so the results of a search never have to fit in
+ *    the memory. The reports read it back song by song.
+ *  - Every search writes a log per song with every candidate, and three
+ *    summary files: !summary_<time>.txt (what the search was, every match of
+ *    every song, the other modes' answers, the songs that found nothing) and
+ *    two tables for Excel, !summary_high_matches_<time>.txt (every match) and
+ *    !summary_low_matches_<time>.txt (every borderline candidate).
+ *    --log (LOG_STYLE in .env) sets the layout of a match, verbose or
+ *    compact, the same in the logs, in !summary and on Discord.
+ *    --summary-order (SUMMARY_ORDER) puts !summary in song order or every
+ *    match strongest first. --webhook-style (WEBHOOK_STYLE) sends a Discord
+ *    message per song or one at the end with !summary attached.
+ *  - --analyze-only writes the reports of the last search again from
+ *    temp/_results.ndjson, without searching.
+ *  - The console names the songs with a very strong or strong match at the
+ *    end, and counts the others.
+ *  - Each option a search can take every time has a setting in .env with
+ *    its name (SHIFTS for --shifts): see readSearchSettings.
  *
  * THE OTHER MODES
  *  The other modes (musicbrainz, audiotag, shazam) search while the audfprint
@@ -87,8 +100,8 @@
 const dotenv = require('dotenv')
 const { execFile, spawn, spawnSync } = require('node:child_process')
 const crypto = require('node:crypto')
-const { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } = require('node:fs')
-const { availableParallelism, freemem } = require('node:os')
+const { appendFileSync, closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, truncateSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
+const { availableParallelism, cpus, freemem } = require('node:os')
 const { basename, dirname, extname, join, parse, resolve } = require('node:path')
 const readline = require('node:readline')
 const { promisify } = require('node:util')
@@ -98,16 +111,15 @@ const yargs = require('yargs/yargs')
 // Windows arrives glued to the options after it, option names can be typed
 // in any case, and a value typed without quotes arrives one word at a time
 // (see utils/helpers.js).
-const { SPACED_VALUES, WERZATSONG_OPTIONS, groupArguments, knownOption, normalizeOptionNames, repairArguments } = require('./utils/helpers')
+const { SPACED_VALUES, WERZATSONG_OPTIONS, WERZATSONG_SWITCHES, groupArguments, knownOption, normalizeOptionNames, repairArguments } = require('./utils/helpers')
 const argumentsSure = repairArguments(process.argv)
-normalizeOptionNames(process.argv, WERZATSONG_OPTIONS)
+normalizeOptionNames(process.argv, WERZATSONG_OPTIONS, undefined, WERZATSONG_SWITCHES)
 const typedWords = groupArguments(process.argv)
 // First: everything below prints in the language it picks.
 const { languageMissing, supportedLanguageCodes, supportedLanguageNames, t, unsupportedLanguage, yargsLocale } = require('./utils/i18n')
 const { AUDIOTAG_DURATION, getAudiotagStat, searchWithAudiotag } = require('./scripts/audiotag')
-const { readObjectHead, readObjectLines } = require('./utils/bigjson')
 const consts = require('./utils/consts')
-const { CREDITS_SHEET, UPDATE_LAUNCHER, prepareCredits, creditLineExample, formatCreditLine, mergeSourcesFile, writeMergeSources } = require('./utils/credits')
+const { CREDITS_SHEET, CREDIT_SEPARATOR_COMPACT, UPDATE_LAUNCHER, creditDetails, creditLineExample, formatCreditLine, mergeSourcesFile, prepareCredits, writeMergeSources } = require('./utils/credits')
 const { runCheck } = require('./utils/check')
 const { findSearchFolder, isFolder, isMerged, listPklz, partsInside, shownFolder } = require('./utils/database')
 const { escapeMarkdown, inlineCode } = require('./utils/discord')
@@ -142,22 +154,46 @@ if(!argumentsSure)
     exit(t('arguments_backslash_quote'))
 
 /*
- * ---- audfprint match confidence thresholds --------------------------------
- * Primary evidence is the ABSOLUTE number of time-aligned hashes ("aligned"),
- * per audfprint's README: anything more than 5-6 consistently-timed matching
- * hashes usually indicates a true match, while random chance keeps the
- * aligned/raw consistency fraction under ~1%.
+ * ---- audfprint match confidence: two ladders --------------------------------
+ * Each match has three measures:
+ *   aligned  time-aligned hashes in common, the main evidence: per audfprint's
+ *            README, more than 5-6 of them usually means a true match.
+ *   cons%    aligned / raw, the share of the hashes in common that line up.
+ *            The more raw hashes a pair has, the more of them line up by
+ *            chance, so a true match with many raw hashes can have a low
+ *            share (536 aligned of 39,430 raw is 1.36%).
+ *   second   the aligned hashes of the pair's strongest other alignment
+ *            (second_hashes, written by the matcher). A true match tends to
+ *            line up in one place; a chance match spreads over several.
  *
- * The decision is a ladder: each step pairs a number of aligned hashes
- * ("amount") with the aligned/raw percentage ("score") it needs, fewer hashes
- * needing a higher share. The steps map onto the labels like this:
- *   EXTREME                    -> very strong
- *   HIGHEST, HIGHER            -> strong
- *   HIGH, MEDIUM, LOW, LOWER,
- *   LOWEST                     -> probable
- * and nothing under AUDFPRINT_WEBHOOK_MIN_SCORE % is posted, however many
- * hashes line up: such a match is at most 'borderline' (in the result file,
- * for a manual look).
+ * LADDER 1 gives the labels very strong, strong and probable. A match gets one
+ * when any of these clears:
+ *   (A) steps that each pair a number of aligned hashes ("amount") with the
+ *       aligned/raw percentage ("score") it needs, fewer hashes needing a
+ *       higher share, and never under AUDFPRINT_MIN_SCORE %:
+ *         EXTREME                    -> very strong
+ *         HIGHEST, HIGHER            -> strong
+ *         HIGH, MEDIUM, LOW, LOWER,
+ *         LOWEST                     -> probable
+ *   (B) how many times aligned is above what an unrelated pair with as many
+ *       raw hashes reaches by chance: chance(raw) = CHANCE_BASE_HASHES +
+ *       CHANCE_SQRT_FACTOR * sqrt(raw), and sig = aligned / chance(raw). From
+ *       SIG_PROBABLE on it is a match, labelled by the SIG_* steps, but never
+ *       higher than the LABEL_*_HASHES step its aligned hashes reach alone, so
+ *       a short clip with few hashes is never a very strong match this way.
+ *   (C) aligned - second, from SECOND_MARGIN_PROBABLE on a match, labelled by
+ *       the SECOND_MARGIN_* steps.
+ *   When more than one clears, the highest label counts. --ladder (LADDER in
+ *   .env) picks which of them are used: share is (A), chance (B) and
+ *   separation (C), called Ladder A, B and C in !summary, and legacy is (A)
+ *   with the other ladder 2 below.
+ * LADDER 2 labels borderline the rest that is worth a manual look: sig from
+ * SIG_REVIEW on, or REVIEW_MIN_ALIGNED aligned hashes or more at
+ * REVIEW_SHORT_CONS % or more (such as 9 aligned of 9 raw). With legacy (the
+ * labels of version 3.2.0) it is LEGACY_REVIEW_ALIGNED aligned hashes or more
+ * at AUDFPRINT_MIN_SCORE % or more, or LEGACY_REVIEW_LOW_SCORE_ALIGNED or more
+ * under it.
+ * audfprint's rank takes no part: it is the order within one database file.
  */
 const AUDFPRINT_LOWEST_HASHES = 13      // amount
 const AUDFPRINT_LOWEST_SCORE = 10       // percentage
@@ -174,12 +210,12 @@ const AUDFPRINT_HIGHER_SCORE = 3        // percentage
 const AUDFPRINT_HIGHEST_HASHES = 45     // amount
 const AUDFPRINT_HIGHEST_SCORE = 2       // percentage
 const AUDFPRINT_EXTREME_HASHES = 65     // amount
-const AUDFPRINT_WEBHOOK_MIN_SCORE = 2   // percentage: nothing below this is posted
-const AUDFPRINT_REVIEW_ALIGNED = 10     // below every step, but worth a manual look (log-only)
+const AUDFPRINT_EXTREME_SCORE = 2       // percentage
+const AUDFPRINT_MIN_SCORE = 2           // percentage: no step of (A) under this
 
 // Strongest step first; the first one a match reaches gives its label.
 const AUDFPRINT_LADDER = [
-    { hashes: AUDFPRINT_EXTREME_HASHES, score: 0, label: 'very strong' },
+    { hashes: AUDFPRINT_EXTREME_HASHES, score: AUDFPRINT_EXTREME_SCORE, label: 'very strong' },
     { hashes: AUDFPRINT_HIGHEST_HASHES, score: AUDFPRINT_HIGHEST_SCORE, label: 'strong' },
     { hashes: AUDFPRINT_HIGHER_HASHES, score: AUDFPRINT_HIGHER_SCORE, label: 'strong' },
     { hashes: AUDFPRINT_HIGH_HASHES, score: AUDFPRINT_HIGH_SCORE, label: 'probable' },
@@ -189,23 +225,51 @@ const AUDFPRINT_LADDER = [
     { hashes: AUDFPRINT_LOWEST_HASHES, score: AUDFPRINT_LOWEST_SCORE, label: 'probable' },
 ]
 
+// (B): the aligned hashes an unrelated pair reaches by chance grow with the
+// square root of its raw hashes.
+const CHANCE_BASE_HASHES = 3
+const CHANCE_SQRT_FACTOR = 0.35
+const SIG_VERY_STRONG = 8               // aligned / chance
+const SIG_STRONG = 4
+const SIG_PROBABLE = 2.5
+const LABEL_VERY_STRONG_HASHES = 65     // the most a label of (B) can be with fewer aligned hashes
+const LABEL_STRONG_HASHES = 40
+const LABEL_PROBABLE_HASHES = 13
+// (C): aligned - second, at least this many for each label.
+const SECOND_MARGIN_VERY_STRONG = 14
+const SECOND_MARGIN_STRONG = 12
+const SECOND_MARGIN_PROBABLE = 11
+// Ladder 2
+const SIG_REVIEW = 1.5
+const REVIEW_MIN_ALIGNED = 6            // amount
+const REVIEW_SHORT_CONS = 50            // percentage
+// Ladder 2 with --ladder legacy
+const LEGACY_REVIEW_ALIGNED = 10        // amount, at AUDFPRINT_MIN_SCORE % or more
+const LEGACY_REVIEW_LOW_SCORE_ALIGNED = 65 // amount, under AUDFPRINT_MIN_SCORE %
+
 const BUSY_EXIT_CODE = 75                  // another run holds the install's lock (EX_TEMPFAIL); try again later
 const DEFAULT_QUERY_SHIFTS = 4             // query-side --shifts (2 for a quicker search; see header)
 const FAILED_PKLZS_FILE = join(consts.TEMP_FOLDER, '_failed_pklzs.txt') // written by scripts/audfprint.js
 const DEFAULT_MERGE_SHARD_FILES = 64       // source pklz files merged per output shard in --merge mode
 const DEFAULT_MERGE_MAX_DROPPED = 3        // % of hashes a merged shard may lose to full buckets before it is discarded
-const MAX_FILES_PER_SEARCH = 30            // amount, except in a search of .afpt and .afpk files alone (see loadSamples)
+const MAX_FILES_PER_SEARCH = 30            // amount, except in a search of .afpt and .afpk files alone, or with Audfprint alone and the limit lifted (see loadSamples)
 const MAX_PREP_CONCURRENCY = 16            // upper bound for parallel ffmpeg/precompute workers
 const MUSICBRAINZ_MIN_SCORE = 60           // percentage
-const PROGRAM_VERSION = 'v3.2.0'
+const PROGRAM_VERSION = 'v3.5.0'
 const RESULTS_FOLDER = join(consts.LOGS_FOLDER, generateUnique())
 const WEBHOOK_SLEEP = 2                    // seconds between Discord posts (coarse rate limiting)
-const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped (none in a search of .afpt and .afpk files alone)
-// Memory one matching thread needs at its peak, while it loads a database file:
-// every table inflates to ~424 MB, and libs/audfprint/hash_table.py inflates it
-// in place (about 460 MB at the peak). The rest is room for the matching
-// itself.
-const MATCHER_PEAK_BYTES = 0.6 * 2 ** 30
+const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped (see shardTimeoutSeconds)
+const THREADS_LEFT_FREE = 2                // the fewest processor threads a search without --threads or THREADS leaves to the other programs (see defaultThreads)
+const BUSY_SAMPLE_MS = 500                 // how long the processor is watched to see how busy the other programs keep it (see busyThreads)
+// Memory one matching thread needs at its peak (see matcherPeakBytes). Every
+// table inflates to about 424 MB, which libs/audfprint/hash_table.py inflates
+// in place, and the rest grows with the database file: measured on Linux with
+// 30 queries, a matcher peaked at 528 MB with a file of 12 MB, 606 MB with one
+// of 100 MB and 725 MB with one of 269 MB, and at 805 MB when the 269 MB file
+// was matched while the 100 MB one was read ahead.
+const MATCHER_BASE_BYTES = 0.5 * 2 ** 30
+const READ_AHEAD_MAX_BYTES = 96 * 2 ** 20  // the largest file a matcher reads ahead (PREFETCH_MAX_BYTES in libs/audfprint/match_server.py)
+const QUERY_CACHE_BYTES = 64 * 2 ** 20     // the most query fingerprints a matcher keeps (QUERY_CACHE_MAX_BYTES in libs/audfprint/match_server.py)
 // MEMORY_KEPT_FREE_GB in .env: the memory kept free for the other programs on
 // top of what they already use, which the free memory read below leaves out,
 // so they have room to grow during the search.
@@ -213,7 +277,9 @@ const MEMORY_KEPT_FREE = { fallback: 4, min: 0, max: 64 }
 const DISK_WARN_BYTES = 2 * 2 ** 30        // free space below this on the drive of temp/, logs/ or the cache gets a warning
 // Written while the matching stage runs, so --resume can continue it (see resumeSearch).
 const RUN_STATE_FILE = join(consts.TEMP_FOLDER, '_run.json')
-const CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.json') // written by scripts/audfprint.js
+const CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.ndjson') // written by scripts/audfprint.js
+// The checkpoint of WerZatSong 3.2.0 and earlier, which --resume cannot continue.
+const OLD_CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.json')
 const ALL_PKLZS_FILE = join(consts.TEMP_FOLDER, '_pklzs_all.txt')
 // Which input files the other modes had not searched yet (see searchOtherModes).
 const OTHER_MODES_FILE = join(consts.TEMP_FOLDER, '_other_modes.json')
@@ -246,6 +312,15 @@ const queryNames = new Map()
 const queryName = query => queryNames.get(query) || `${query}.mp3`
 let inputFolder = consts.INPUT_FOLDER
 const inputPath = name => join(inputFolder, name)
+// The name each file of the input folder is searched by (see searchNames in
+// utils/input.js). A file missing from it is searched by its own name.
+const searchNames = new Map()
+const searchName = name => searchNames.get(name) || basename(name)
+// A song searched by another name than its own, or with a path of LONG_PATH
+// characters or more, is read from a copy in COPIES_FOLDER: programs on
+// Windows can fail to open a path longer than 260 characters.
+const COPIES_FOLDER = join(consts.TEMP_FOLDER, 'copies')
+const LONG_PATH = 250
 // Emptied at the start of every search (see setupFolders).
 const WIPED_FOLDERS = [consts.PRECOMPUTED_FOLDER, consts.PROCESSED_FOLDER, consts.TEMP_FOLDER]
 
@@ -358,10 +433,10 @@ const parser = yargs(yargsArgs)
 .option('check', { type: 'boolean', description: t('opt_check') })
 .option('folders', { type: 'boolean', description: t('opt_folders') })
 // Search modes
-.option(Mode.AUDFPRINT, { type: 'boolean', description: t('opt_audfprint') })
-.option(Mode.AUDIOTAG, { type: 'boolean', description: t('opt_audiotag') })
-.option(Mode.MUSICBRAINZ, { type: 'boolean', description: t('opt_musicbrainz') })
-.option(Mode.SHAZAM, { type: 'boolean', description: t('opt_shazam') })
+.option(Mode.AUDFPRINT, { type: 'boolean', description: t('opt_audfprint', { setting: 'AUDFPRINT' }) })
+.option(Mode.AUDIOTAG, { type: 'boolean', description: t('opt_audiotag', { setting: 'AUDIOTAG' }) })
+.option(Mode.MUSICBRAINZ, { type: 'boolean', description: t('opt_musicbrainz', { setting: 'MUSICBRAINZ' }) })
+.option(Mode.SHAZAM, { type: 'boolean', description: t('opt_shazam', { setting: 'SHAZAM' }) })
 // Global options
 .option('language', { alias: 'l', type: 'string', description: t('opt_language', { supported: supportedLanguageNames.join(', '), codes: supportedLanguageCodes.join(', ') }) })
 .option('trim', { type: 'number', description: t('opt_trim') })
@@ -391,10 +466,16 @@ const parser = yargs(yargsArgs)
 .option('shazam-give-up-after', { type: 'string', description: t('opt_shazam_give_up_after', SHAZAM_SETTINGS.SHAZAM_GIVE_UP_AFTER) })
 // Audfprint options
 .option('folder', { type: 'string', description: t('opt_folder') })
-.option('threads', { type: 'number', description: t('opt_threads') })
+.option('threads', { type: 'number', description: t('opt_threads', { max: threadsAllowed() }) })
 .option('shifts', { type: 'number', description: t('opt_shifts', { default: DEFAULT_QUERY_SHIFTS }) })
-.option('shard-timeout', { type: 'number', description: t('opt_shard_timeout', { default: DEFAULT_SHARD_TIMEOUT }) })
+.option('shard-timeout', { type: 'number', description: t('opt_shard_timeout', { default: DEFAULT_SHARD_TIMEOUT, limit: MAX_FILES_PER_SEARCH }) })
+.option('no-song-limit', { type: 'boolean', description: t('opt_no_song_limit', { audfprint: Mode.AUDFPRINT, limit: MAX_FILES_PER_SEARCH }) })
 .option('resume', { type: 'boolean', description: t('opt_resume') })
+.option('log', { type: 'string', description: t('opt_log') })
+.option('summary-order', { type: 'string', description: t('opt_summary_order') })
+.option('ladder', { type: 'string', description: t('opt_ladder') })
+.option('webhook-style', { type: 'string', description: t('opt_webhook_style', { limit: MAX_FILES_PER_SEARCH }) })
+.option('analyze-only', { type: 'boolean', description: t('opt_analyze_only') })
 // Database maintenance
 .option('merge', { type: 'string', description: t('opt_merge') })
 .option('shard-files', { type: 'number', description: t('opt_shard_files', { default: DEFAULT_MERGE_SHARD_FILES }) })
@@ -426,13 +507,17 @@ function typedValue(name){
 }
 
 // A number option typed with a value it can't take is reported and left out,
-// so what applies without it is used: the default, or THREADS in .env for
-// --threads. A valid option is set to the number it gives.
+// so what applies without it is used: its setting in .env (see
+// NUMBER_SETTINGS, THREADS for --threads), otherwise the default. A valid
+// option is set to the number it gives.
 function checkOptionValues(){
     const report = (key, name, values) => {
         warning(t(key, { option: name, value: typedValue(name), ...values }))
     }
     const whole = (name, min, max, fallback) => {
+        const setting = NUMBER_SETTINGS[name]
+        if(setting)
+            fallback = numberSetting(setting.setting, min, max) ?? fallback
         if(argv[name] === undefined)
             return
         const { valid, number } = wholeNumber(typedValue(name), min, max)
@@ -447,10 +532,10 @@ function checkOptionValues(){
     whole('shard-timeout', 1, 24 * 60, DEFAULT_SHARD_TIMEOUT)
     whole('extension', MIN_EXTENSION_ALLOWED, MAX_EXTENSION_ALLOWED, DEFAULT_EXTENSION)
     whole('shard-files', 1, 100000, DEFAULT_MERGE_SHARD_FILES)
-    // More threads than consts.MAX_CORES_ALLOWED get that many.
+    // More threads than threadsAllowed() get that many.
     if(argv.threads !== undefined){
         const typed = wholeNumber(typedValue('threads'), 1, Number.MAX_SAFE_INTEGER)
-        const most = consts.MAX_CORES_ALLOWED
+        const most = threadsAllowed()
         const fallback = typed.valid ? most : defaultThreads(consts.envSetting('THREADS'))
         if(!typed.valid || typed.number > most)
             report('option_number_invalid', 'threads', { min: 1, max: most, fallback })
@@ -459,10 +544,12 @@ function checkOptionValues(){
     if(argv.trim !== undefined){
         const typed = typedValue('trim')
         const seconds = String(typed).trim() === '' ? NaN : Number(typed)
+        const setting = consts.envSetting('TRIM')
+        const fallback = setting === '' ? NaN : Number(setting)
         if(Number.isFinite(seconds) && seconds >= 0)
             argv.trim = seconds
         else {
-            report('option_trim_invalid', 'trim', {})
+            report(Number.isFinite(fallback) && fallback >= 0 ? 'option_trim_invalid_setting' : 'option_trim_invalid', 'trim', { fallback })
             argv.trim = undefined
         }
     }
@@ -478,7 +565,8 @@ function checkOptionValues(){
     }
     if(argv.duration !== undefined){
         const typed = typedValue('duration')
-        const checked = validateDuration(typed)
+        const setting = consts.envSetting('DURATION')
+        const checked = validateDuration(typed) === String(typed).trim() ? String(typed).trim() : validateDuration(setting)
         if(checked !== String(typed).trim())
             report('option_duration_invalid', 'duration', { min: MIN_DURATION_ALLOWED, max: MAX_DURATION_ALLOWED, fallback: checked })
         argv.duration = checked
@@ -495,6 +583,198 @@ function checkOptionValues(){
         const meant = nearestOption(name)
         warning(meant ? t('unknown_option_near', { option: `--${name}`, meant: `--${meant}` }) : t('unknown_option', { option: `--${name}` }))
     }
+}
+
+/*
+ * ---- settings of a search in .env ----
+ * Each option a search can take every time has a setting in .env, so that it
+ * can be set once: the setting counts when the command does not have its
+ * option, and the option typed wins over it (--shifts 2 over SHIFTS=4). The
+ * options that do one job and stop (--update, --check, --folders, --merge,
+ * --resume, --analyze-only) have none. A setting that can't be used gets a
+ * warning, only when no option takes its place, and the default is used.
+ */
+// Each mode on or off: --audfprint, --audfprint false, AUDFPRINT=true.
+const MODE_SETTINGS = Object.fromEntries(Object.values(Mode).map(mode => [mode, mode.toUpperCase()]))
+const NUMBER_SETTINGS = {
+    shifts: { setting: 'SHIFTS', min: 1, max: 8, fallback: DEFAULT_QUERY_SHIFTS },
+    'shard-timeout': { setting: 'SHARD_TIMEOUT', min: 1, max: 24 * 60, fallback: DEFAULT_SHARD_TIMEOUT },
+    extension: { setting: 'EXTENSION', min: MIN_EXTENSION_ALLOWED, max: MAX_EXTENSION_ALLOWED, fallback: DEFAULT_EXTENSION }
+}
+// The values a search takes from .env, by option name (see readSearchSettings).
+const fromSettings = {}
+// The value of an option of a search: as typed, otherwise from its setting.
+const searchOption = name => argv[name] ?? fromSettings[name]
+
+// A whole number setting: the number, or null when it is empty or can't be used.
+function numberSetting(name, min, max){
+    const { valid, number } = wholeNumber(consts.envSetting(name), min, max)
+    return valid ? number : null
+}
+
+// A true/false setting, in any case: true, false, or null when it is empty.
+// Anything else gets a warning when report is true, and counts as empty.
+function trueFalseSetting(name, { report = true } = {}){
+    const text = consts.envSetting(name)
+    if(['true', 'false'].includes(text.toLowerCase()))
+        return text.toLowerCase() === 'true'
+    if(text !== '' && report)
+        warning(t('setting_true_false_invalid', { name, value: text }))
+    return null
+}
+
+// An option that is on or off: typed alone or with true it is on, typed with
+// false it is off, and not typed its setting decides, off when empty.
+function onOrOff(option, setting){
+    if(argv[option] !== undefined)
+        return argv[option] === true
+    return trueFalseSetting(setting) === true
+}
+
+// A setting that is one of a few words, in any case (LOG_STYLE and the like):
+// the option typed, otherwise the setting, otherwise fallback. fallbackText:
+// what the warnings say is used when fallback is null.
+function wordChoice(option, setting, values, fallback, fallbackText = fallback){
+    const wordOf = text => values.find(value => value === String(text ?? '').trim().toLowerCase()) ?? null
+    const typed = argv[option] === undefined ? null : wordOf(lastValue(argv[option]))
+    if(typed !== null)
+        return typed
+    const text = consts.envSetting(setting)
+    const fromEnv = wordOf(text)
+    const chosen = fromEnv ?? fallback
+    const shown = chosen ?? fallbackText
+    if(argv[option] !== undefined)
+        warning(t('option_word_invalid', { option: `--${option}`, value: String(lastValue(argv[option])).trim(), values: values.join(', '), fallback: shown }))
+    if(fromEnv === null && text !== '')
+        warning(t('setting_word_invalid', { name: setting, value: text, values: values.join(', '), fallback: shown }))
+    return chosen
+}
+
+// An option typed twice has the value typed last.
+const lastValue = value => Array.isArray(value) ? value[value.length - 1] : value
+
+/*
+ * --ladder, otherwise LADDER in .env: the ways of ladder 1 that give labels,
+ * as all or any of LADDER_WORDS, and legacy, which is share with the ladder 2
+ * of legacy. The words come in any order and case, separated by commas or
+ * spaces (quotes around each word are taken off). Words that are none of
+ * these are left out with a warning, and a value with no ladder left counts
+ * as not given. Neither: all of them.
+ */
+function ladderChoice(){
+    const values = ['all', ...LADDER_WORDS, 'legacy'].join(', ')
+    const chosen = (text, leftOutKey, noneKey) => {
+        const words = String(text ?? '').split(/[\s,;]+/).map(word => word.replace(/["']/g, '').toLowerCase()).filter(Boolean)
+        const unknown = words.filter(word => word !== 'all' && word !== 'legacy' && !LADDER_WORDS.includes(word))
+        if(unknown.length > 0)
+            warning(t(leftOutKey, { count: unknown.length, words: unknown.join(', '), values }))
+        const known = [
+            ...LADDER_WORDS.filter(word => words.includes('all') || words.includes(word)),
+            ...(words.includes('legacy') ? ['legacy'] : [])
+        ]
+        if(known.length === 0)
+            warning(t(noneKey))
+        return known.length > 0 ? known : null
+    }
+    const typed = argv.ladder === undefined ? null : chosen(lastValue(argv.ladder), 'ladder_option_left_out', 'ladder_option_none')
+    const text = consts.envSetting('LADDER')
+    const fromEnv = typed === null && text !== '' ? chosen(text, 'ladder_setting_left_out', 'ladder_setting_none') : null
+    const used = typed ?? fromEnv ?? LADDER_WORDS
+    ladders.legacy = used.includes('legacy')
+    for(const word of LADDER_WORDS)
+        ladders[word] = used.includes(word) || (word === 'share' && ladders.legacy)
+}
+
+// The ladders of this run as --ladder writes them: legacy stands for share.
+const ladderText = () => ladders.legacy
+    ? ['legacy', ...LADDER_WORDS.filter(word => word !== 'share' && ladders[word])].join(', ')
+    : LADDER_WORDS.every(word => ladders[word]) ? 'all' : LADDER_WORDS.filter(word => ladders[word]).join(', ')
+
+/*
+ * The settings of the options checkOptionValues reads, for a search: TRIM,
+ * SHIFTS, SHARD_TIMEOUT, EXTENSION, DURATION and FOLDER, in fromSettings
+ * when their option is not typed or can't be used.
+ */
+function readSearchSettings(){
+    for(const [option, { setting, min, max, fallback }] of Object.entries(NUMBER_SETTINGS)){
+        if(argv[option] !== undefined)
+            continue
+        const number = numberSetting(setting, min, max)
+        if(number !== null)
+            fromSettings[option] = number
+        else if(consts.envSetting(setting) !== '')
+            warning(t('env_number_invalid', { name: setting, value: consts.envSetting(setting), min, max, fallback }))
+    }
+    if(argv.trim === undefined){
+        const text = consts.envSetting('TRIM')
+        const seconds = text === '' ? NaN : Number(text)
+        if(Number.isFinite(seconds) && seconds >= 0)
+            fromSettings.trim = seconds
+        else if(text !== '')
+            warning(t('setting_trim_invalid', { name: 'TRIM', value: text }))
+    }
+    if(argv.duration === undefined){
+        const text = consts.envSetting('DURATION')
+        const checked = validateDuration(text)
+        if(text !== '' && checked !== text)
+            warning(t('setting_duration_invalid', { name: 'DURATION', value: text, min: MIN_DURATION_ALLOWED, max: MAX_DURATION_ALLOWED, fallback: checked }))
+        if(text !== '')
+            fromSettings.duration = checked
+    }
+    if(argv.folder === undefined && consts.envSetting('FOLDER') !== '')
+        fromSettings.folder = consts.envSetting('FOLDER')
+}
+
+// --no-discord, otherwise NO_DISCORD in .env: one of NO_DISCORD_VALUES, or
+// null when the messages are posted. --no-discord alone and NO_DISCORD=true
+// are all; --no-discord false and NO_DISCORD=false or empty post. A value
+// that is none of these stops the run, as either could leave out messages
+// that were wanted or post those that were not.
+function noDiscordOf(){
+    const words = ['true', 'false', ...NO_DISCORD_VALUES].join(', ')
+    const typed = argv[RUN_OPTIONS.discord]
+    if(typed !== undefined){
+        if(String(lastValue(typed)).trim().toLowerCase() === 'false')
+            return null
+        const choice = noDiscordChoice(lastValue(typed))
+        if(choice === undefined)
+            exit(t('no_discord_unknown_value', { value: String(lastValue(typed)).trim(), values: NO_DISCORD_VALUES.join(', ') }), 'discord')
+        return choice
+    }
+    const text = consts.envSetting('NO_DISCORD')
+    if(['', 'false'].includes(text.toLowerCase()))
+        return null
+    if(text.toLowerCase() === 'true')
+        return 'all'
+    const choice = noDiscordChoice(text)
+    if(choice === undefined)
+        exit(t('no_discord_setting_unknown', { value: text, values: words }), 'discord')
+    return choice
+}
+
+/*
+ * --move-searched, otherwise MOVE_SEARCHED in .env, as its words (see
+ * moveWords in utils/moving.js), or null when nothing is moved:
+ * --move-searched false and MOVE_SEARCHED=false or empty move nothing, and
+ * MOVE_SEARCHED=true is --move-searched alone. A folder of the setting that
+ * is not a full path starts from WerZatSong's folder, as the folders of .env
+ * do. fromSetting: false to leave the setting aside (--resume keeps what the
+ * stopped search had); then a --move-searched false gives false.
+ */
+function moveChoiceOf({ fromSetting = true } = {}){
+    if(argv['move-searched'] !== undefined){
+        const words = typedMoveWords(typedWords.values, argv['move-searched'])
+        if(words.length === 1 && words[0].trim().toLowerCase() === 'false')
+            return fromSetting ? null : false
+        return moveWords(words)
+    }
+    const text = consts.envSetting('MOVE_SEARCHED')
+    if(!fromSetting || ['', 'false'].includes(text.toLowerCase()))
+        return null
+    const choice = moveWords(text.toLowerCase() === 'true' ? [] : text.split(/\s+/))
+    if(choice.folder !== '')
+        choice.folder = consts.folderPath(choice.folder)
+    return choice
 }
 
 // The options named after --help, in any form and any case: audfprint,
@@ -773,44 +1053,52 @@ function fetchEnvironment(){
     return env
 }
 
+// The modes of the search: each one typed (--shazam, or --shazam false to
+// leave it out), otherwise set to true in .env (SHAZAM=true).
 function parseModes(){
-    const modes = []
-    if(argv.audfprint)
-        modes.push(Mode.AUDFPRINT)
-    if(argv.audiotag)
-        modes.push(Mode.AUDIOTAG)
-    if(argv.musicbrainz)
-        modes.push(Mode.MUSICBRAINZ)
-    if(argv.shazam)
-        modes.push(Mode.SHAZAM)
+    const modes = Object.values(Mode).filter(mode => onOrOff(mode, MODE_SETTINGS[mode]))
     if(modes.length === 0)
-        exit(t('choose_at_least_one_mode', { modes: Object.values(Mode).map(value => `--${value}`).join(', ') }))
+        exit(t('choose_at_least_one_mode', { modes: Object.values(Mode).map(value => `--${value}`).join(', '), setting: MODE_SETTINGS[Mode.AUDFPRINT] }))
     return modes
 }
 
-// What the input folder holds: audioFiles, the songs, and precomputedFiles,
-// the fingerprints and peak files. fingerprintsOnly: the folder holds .afpt
-// and .afpk files and no songs. Such a search has no limit on the number of
-// files, and its database files no time limit (see shardTimeoutSeconds): the
-// limits are there for the songs, which every file adds work for before the
-// matching stage, and for the other modes, which only read songs.
-function loadSamples(modes){
-    const { audio: audioFiles, afpts, afpks, clashes } = readInputFolder(inputFolder)
+// --no-song-limit, or NO_SONG_LIMIT=true in .env for every search: a search
+// with Audfprint alone takes any number of files (see loadSamples).
+const songLimitLifted = () => onOrOff('no-song-limit', 'NO_SONG_LIMIT')
+
+// What the input folder holds, in it and in the folders inside it:
+// audioFiles, the songs, and precomputedFiles, the fingerprint and peak
+// files, each as its path from the input folder (see readInputFolder).
+// searchNames gets the names they are searched by. The folders in skip are
+// left out when they are inside the input folder.
+// fingerprintsOnly: the folder holds .afpt and .afpk files and no songs. Such
+// a search has no limit on the number of files, and neither has a search with
+// Audfprint alone when the limit is lifted (see songLimitLifted). The limit
+// is there for the songs, which every file adds work for before the matching
+// stage, and for the other modes, which use up keys and wait between songs.
+// Audfprint reads every database file once per search, so one search of many
+// files is quicker than several of 30.
+function loadSamples(modes, moveFolder){
+    const skip = [moveFolder, consts.DATABASE_FOLDER, consts.CACHE_FOLDER, consts.LOGS_FOLDER, ...WIPED_FOLDERS]
+    const { audio: audioFiles, afpts, afpks, names } = readInputFolder(inputFolder, skip)
+    for(const [file, name] of names){
+        if(name !== basename(file))
+            searchNames.set(file, name)
+    }
     const precomputedFiles = [...afpts, ...afpks]
-    if(modes.some(mode => mode !== Mode.AUDFPRINT) && audioFiles.length === 0)
+    const otherModes = modes.some(mode => mode !== Mode.AUDFPRINT)
+    const limited = otherModes || !songLimitLifted()
+    if(otherModes && argv['no-song-limit'] === true)
+        warning(t('song_limit_kept', { audfprint: Mode.AUDFPRINT, limit: MAX_FILES_PER_SEARCH }))
+    if(otherModes && audioFiles.length === 0)
         exit(t('need_audio_file_for_modes', { audiotag: Mode.AUDIOTAG, musicbrainz: Mode.MUSICBRAINZ, shazam: Mode.SHAZAM, folder: inputFolder }))
-    if(audioFiles.length > MAX_FILES_PER_SEARCH)
-        exit(t('too_many_audio_files', { limit: MAX_FILES_PER_SEARCH, count: audioFiles.length }))
+    if(limited && audioFiles.length > MAX_FILES_PER_SEARCH)
+        exit(t('too_many_audio_files', { audfprint: Mode.AUDFPRINT, limit: MAX_FILES_PER_SEARCH, count: audioFiles.length }))
     if(modes.includes(Mode.AUDFPRINT) && audioFiles.length === 0 && precomputedFiles.length === 0)
         exit(t('audfprint_need_audio_or_afpt', { audfprint: Mode.AUDFPRINT, folder: inputFolder }), Mode.AUDFPRINT)
-    // Every file ends up as precomputed/<name>.afpt, and its results and
-    // answers go by <name> too, so "x.mp3" and "X.flac" can't be searched
-    // together.
-    if(clashes.length > 0)
-        exit(t('duplicate_filename_collisions', { folder: inputFolder, files: clashes.map(clash => `- ${clash}\n`).join('') }))
     const fingerprintsOnly = audioFiles.length === 0 && precomputedFiles.length > 0
     const totalFiles = audioFiles.length + precomputedFiles.length
-    if(modes.includes(Mode.AUDFPRINT) && !fingerprintsOnly && totalFiles > MAX_FILES_PER_SEARCH)
+    if(modes.includes(Mode.AUDFPRINT) && !fingerprintsOnly && limited && totalFiles > MAX_FILES_PER_SEARCH)
         exit(t('too_many_files_audfprint', { audfprint: Mode.AUDFPRINT, limit: MAX_FILES_PER_SEARCH, count: totalFiles }), Mode.AUDFPRINT)
     return { audioFiles, precomputedFiles, originals: [...audioFiles, ...precomputedFiles], fingerprintsOnly }
 }
@@ -821,9 +1109,9 @@ function loadSamples(modes){
 
 // Returns true on success. Failures are warnings (skip file), never fatal.
 // The start of the song is copied as it is, so nothing is encoded again.
-async function trimFile(ffmpegCommand, filename, seconds){
-    const originalPath = inputPath(filename)
-    const trimmedPath = join(consts.PROCESSED_FOLDER, filename)
+// originalPath: the song, or its copy (see COPIES_FOLDER).
+async function trimFile(ffmpegCommand, filename, originalPath, seconds){
+    const trimmedPath = join(consts.PROCESSED_FOLDER, searchName(filename))
     const cut = format => runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', originalPath, '-t', String(seconds), ...TRIM_COPY, ...format, '-y', trimmedPath])
     try {
         try { await cut([]) }
@@ -949,7 +1237,21 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
 
         const prepared = await runPool(audioFiles, concurrency, async audioFile => {
             const result = { name: audioFile, song: null, afpt: null, ok: true }
-            const originalPath = inputPath(audioFile)
+            const fileName = searchName(audioFile)
+            let originalPath = inputPath(audioFile)
+            if(fileName !== basename(audioFile) || originalPath.length >= LONG_PATH){
+                const copy = join(COPIES_FOLDER, fileName)
+                try {
+                    mkdirSync(COPIES_FOLDER, { recursive: true })
+                    copyFileSync(originalPath, copy)
+                }
+                catch(error){
+                    warning(t('copy_failed', { file: audioFile, name: fileName, error: error.message }))
+                    result.ok = false
+                    return result
+                }
+                originalPath = copy
+            }
 
             // Cache lookup happens against the original file's content, so a
             // hit skips both ffmpeg and precompute. The key includes
@@ -979,14 +1281,15 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
             }
 
             // The file the other modes and audfprint precompute read: the song
-            // itself, or with --trim its start, cut into processed/<file>.
+            // itself or its copy, or with --trim its start, cut into
+            // processed/<name>.
             let songPath = trimming ? null : originalPath
             const prepareSong = async () => {
                 if(songPath)
                     return true
-                if(!await trimFile(env.FFMPEG_COMMAND, audioFile, trimSeconds))
+                if(!await trimFile(env.FFMPEG_COMMAND, audioFile, originalPath, trimSeconds))
                     return false
-                songPath = join(consts.PROCESSED_FOLDER, audioFile)
+                songPath = join(consts.PROCESSED_FOLDER, fileName)
                 return true
             }
 
@@ -1001,13 +1304,14 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
             }
 
             if(wantAfpt){
-                const targetAfpt = join(consts.PRECOMPUTED_FOLDER, `${trimExtension(audioFile)}.afpt`)
+                const query = trimExtension(fileName)
+                const targetAfpt = join(consts.PRECOMPUTED_FOLDER, `${query}.afpt`)
                 if(cacheHit){
                     try {
                         copyFileSync(cachedPath, targetAfpt)
                         result.afpt = targetAfpt
-                        if(audioFile !== `${trimExtension(audioFile)}.mp3`)
-                            queryNames.set(trimExtension(audioFile), audioFile)
+                        if(fileName !== `${query}.mp3`)
+                            queryNames.set(query, fileName)
                         cacheHits += 1
                         return result
                     }
@@ -1022,8 +1326,8 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                 const produced = await precomputeFile(env.PYTHON_COMMAND, songPath, shifts, audioFile)
                 if(produced){
                     result.afpt = produced
-                    if(audioFile !== `${trimExtension(audioFile)}.mp3`)
-                        queryNames.set(trimExtension(audioFile), audioFile)
+                    if(fileName !== `${query}.mp3`)
+                        queryNames.set(query, fileName)
                     // Only a well-formed fingerprint is worth keeping; a cache
                     // write failure is non-fatal.
                     if(cachedPath && fingerprintProblem(produced) === null)
@@ -1073,15 +1377,17 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
             // Always ".afpt" in lower case: audfprint reads a query as a
             // fingerprint only when its name ends in exactly that, and tries
             // to decode anything else, ".AFPT" included, as audio.
-            const target = join(consts.PRECOMPUTED_FOLDER, `${trimExtension(precomputedFile)}.afpt`)
+            const target = join(consts.PRECOMPUTED_FOLDER, `${trimExtension(searchName(precomputedFile))}.afpt`)
             if(peaks){
-                // audfprint precompute makes the fingerprint from the peaks.
-                // It reads a file as peaks only when its name ends in exactly
-                // ".afpk", so one written another way (".AFPK") gets a copy
-                // named that way.
+                // audfprint precompute names the fingerprint after the peak
+                // file, and reads a file as peaks only when its name ends in
+                // exactly ".afpk". So a peak file gets a copy under its search
+                // name when its ending is written another way (".AFPK"), when
+                // it is searched by another name or when its path is long
+                // (see LONG_PATH).
                 let peakFile = source
-                if(extname(precomputedFile) !== '.afpk'){
-                    peakFile = join(consts.PROCESSED_FOLDER, `${trimExtension(precomputedFile)}.afpk`)
+                if(extname(precomputedFile) !== '.afpk' || searchName(precomputedFile) !== basename(precomputedFile) || source.length >= LONG_PATH){
+                    peakFile = join(consts.PROCESSED_FOLDER, `${trimExtension(searchName(precomputedFile))}.afpk`)
                     copyFileSync(source, peakFile)
                 }
                 if(await precomputeFile(env.PYTHON_COMMAND, peakFile, shifts, precomputedFile) === null)
@@ -1098,7 +1404,7 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                 filesToProcess.failed.push(precomputedFile)
                 return
             }
-            queryNames.set(trimExtension(precomputedFile), precomputedFile)
+            queryNames.set(trimExtension(searchName(precomputedFile)), searchName(precomputedFile))
             filesToProcess.afpts.push(target)
         })
     }
@@ -1111,7 +1417,8 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
 
 // The audfprint log of one query, written in pieces: with every candidate of
 // a large search it can outgrow the longest string Node can hold (about
-// 512 MB). The bytes are those of head + buildMatchReport(matches).
+// 512 MB). The bytes are those of head + buildMatchReport(matches), in the
+// layout of --log.
 function createMatchLog(basename, matches, head){
     if(!existsSync(RESULTS_FOLDER))
         mkdirSync(RESULTS_FOLDER)
@@ -1120,7 +1427,7 @@ function createMatchLog(basename, matches, head){
     try {
         let chunk = head
         for(let index = 0; index < matches.length; index++){
-            chunk += `${index > 0 ? '\n' : ''}${formatMatchEntry(matches[index])}`
+            chunk += `${index > 0 ? entrySeparator() : ''}${formatMatchEntry(matches[index])}`
             if(chunk.length >= 1 << 20){
                 writeFileSync(fd, chunk)
                 chunk = ''
@@ -1180,7 +1487,7 @@ function setupAudfprint(folder){
     if(pklzFiles.length === 0)
         exit(t('no_pklz_files_found', { folder: found.path }), Mode.AUDFPRINT)
     writeFileSync(consts.PKLZS_FILE, pklzFiles.join('\n'))
-    return { count: pklzFiles.length, path: found.path, shown: shownFolder(consts.DATABASE_FOLDER, found.parts) }
+    return { count: pklzFiles.length, path: found.path, parts: found.parts, shown: shownFolder(consts.DATABASE_FOLDER, found.parts) }
 }
 
 /* ---------------------------------------------------------------------------
@@ -1259,27 +1566,78 @@ function audfprint(env, threads, { timeoutSeconds, resumeFrom = null } = {}){
  * audfprint results: scoring, result logs, summary
  * ------------------------------------------------------------------------ */
 
-// The confidence label a match gets from the ladder above. 'very strong',
-// 'strong' and 'probable' are posted; 'borderline' is log-only (review
-// manually); null means not worth listing as a match.
-function classifyMatch(aligned, consistencyPct){
-    if(consistencyPct < AUDFPRINT_WEBHOOK_MIN_SCORE)
-        return aligned >= AUDFPRINT_EXTREME_HASHES ? 'borderline' : null
+// How many aligned hashes an unrelated pair with raw hashes in common
+// reaches by chance, never more than raw itself (see the ladders above).
+function chanceAligned(raw){
+    const noise = CHANCE_BASE_HASHES + CHANCE_SQRT_FACTOR * Math.sqrt(Math.max(0, raw))
+    return Math.max(1, raw > 0 ? Math.min(raw, noise) : noise)
+}
+
+const LABEL_RANK = { borderline: 0, probable: 1, strong: 2, 'very strong': 3 }
+
+// Ladder 1, way (A).
+function stepLabel(aligned, consistencyPct){
+    if(consistencyPct < AUDFPRINT_MIN_SCORE)
+        return null
     for(const step of AUDFPRINT_LADDER){
         if(aligned >= step.hashes && consistencyPct >= step.score)
             return step.label
     }
-    if(aligned >= AUDFPRINT_REVIEW_ALIGNED)
-        return 'borderline' // log-only: review manually, no webhook
     return null
 }
 
-// Pulls "<name>.pklz" out of the worker's result key. Splitting on ":" would
-// break on Windows drive letters ("C:\...") and any name containing a colon.
-function extractPklzName(resultKey){
-    const matches = String(resultKey).match(/[^:\\\/|]+\.pklz/gi)
-    return matches ? matches[matches.length - 1] : 'unknown.pklz'
+// Ladder 1, way (B): the lower of the sig step and the aligned hashes' step.
+function chanceLabel(aligned, raw){
+    const sig = aligned / chanceAligned(raw)
+    if(sig < SIG_PROBABLE)
+        return null
+    const bySig = sig >= SIG_VERY_STRONG ? 'very strong' : sig >= SIG_STRONG ? 'strong' : 'probable'
+    const byHashes = aligned >= LABEL_VERY_STRONG_HASHES ? 'very strong'
+        : aligned >= LABEL_STRONG_HASHES ? 'strong'
+        : aligned >= LABEL_PROBABLE_HASHES ? 'probable'
+        : 'borderline'
+    return LABEL_RANK[bySig] <= LABEL_RANK[byHashes] ? bySig : byHashes
 }
+
+// Ladder 1, way (C).
+function marginLabel(aligned, second){
+    const margin = aligned - second
+    return margin >= SECOND_MARGIN_VERY_STRONG ? 'very strong'
+        : margin >= SECOND_MARGIN_STRONG ? 'strong'
+        : margin >= SECOND_MARGIN_PROBABLE ? 'probable'
+        : null
+}
+
+// The ways of ladder 1 by their words in --ladder and LADDER, in the order of
+// !summary, whether each one gives labels in this run, and whether ladder 2 is
+// that of legacy (see ladderChoice).
+const LADDER_WORDS = ['share', 'chance', 'separation']
+const ladders = { share: true, chance: true, separation: true, legacy: false }
+
+// The label each way of ladder 1 gives on its own, null for none, by its
+// word in --ladder.
+const ladderLabels = (aligned, consistencyPct, raw, second) => ({
+    share: stepLabel(aligned, consistencyPct),
+    chance: chanceLabel(aligned, raw),
+    separation: marginLabel(aligned, second)
+})
+
+// The confidence label a match gets from the two ladders above: 'very
+// strong', 'strong' and 'probable' are matches (ladder 1), 'borderline' is for
+// a manual look (ladder 2), null is not worth listing as a match.
+function classifyMatch(aligned, consistencyPct, raw, second){
+    const own = ladderLabels(aligned, consistencyPct, raw, second)
+    const labels = LADDER_WORDS.filter(word => ladders[word]).map(word => own[word]).filter(Boolean)
+    if(labels.length > 0)
+        return labels.reduce((best, label) => LABEL_RANK[label] > LABEL_RANK[best] ? label : best)
+    if(ladders.legacy)
+        return aligned >= (consistencyPct < AUDFPRINT_MIN_SCORE ? LEGACY_REVIEW_LOW_SCORE_ALIGNED : LEGACY_REVIEW_ALIGNED) ? 'borderline' : null
+    if(aligned / chanceAligned(raw) >= SIG_REVIEW || (aligned >= REVIEW_MIN_ALIGNED && consistencyPct >= REVIEW_SHORT_CONS))
+        return 'borderline'
+    return null
+}
+
+const MATCH_LABELS = new Set(['very strong', 'strong', 'probable'])
 
 // The confidence labels are kept in English inside the program (they are
 // compared and sorted on); this is how one is shown.
@@ -1294,14 +1652,40 @@ function labelText(label){
     return t(LABEL_KEYS[label] || LABEL_KEYS['no match'])
 }
 
-// The legend at the top of every result file. With credits, entries have a
-// third line, and the legend says what it means.
+// The legend at the top of the file of each song with --log verbose. With
+// credits, entries have a third line, and the legend says what it means.
 function logLegend(withCredits){
-    const title = t(withCredits ? 'log_legend_title_three' : 'log_legend_title_two')
-    const example = withCredits ? `\n    ${creditLineExample()}` : ''
-    const credits = withCredits ? `\n${t('log_legend_credits')}` : ''
-    return `${title}\n${t('log_legend_format')}${example}\n\n${t('log_legend_body')}${credits}\n\n`
+    return `${[
+        t('legend_title'),
+        entryFormat(withCredits),
+        t('legend_labels_song', SUMMARY_TABLES),
+        t('legend_numbers'),
+        legendLadders('legend_thresholds_summary_top'),
+        ...(withCredits ? [`${t('legend_credits')}\n${t('legend_credits_sheet', { url: CREDITS_SHEET })}`] : [])
+    ].join('\n\n')}\n\n`
 }
+
+// The names the legends give the two tables.
+const SUMMARY_TABLES = { high: '!summary_high_matches', low: '!summary_low_matches' }
+
+// How an entry is laid out: one line with --log compact, otherwise two, or
+// three with credits.
+function entryFormat(withCredits, compact = false){
+    if(compact)
+        return `${t('legend_entry_one')}\n${t('summary_legend_format_compact')}`
+    const credit = withCredits ? `\n    ${creditLineExample()}` : ''
+    return `${t(withCredits ? 'legend_entry_three' : 'legend_entry_two')}\n${t('log_legend_format')}${credit}`
+}
+
+// How the label is chosen, then a line for each ladder --ladder leaves out.
+const legendLadders = where => [t('legend_ladders', { thresholds: t(where) }), ...ladderNotes()].join('\n')
+
+// A line for the legends for each way of ladder 1 left out by --ladder, and
+// one for the ladder 2 of legacy.
+const ladderNotes = () => [
+    ...LADDER_WORDS.filter(word => !ladders[word]).map(word => t(`log_legend_ladder_off_${word}`)),
+    ...(ladders.legacy ? [t('log_legend_ladder_legacy')] : [])
+]
 
 /* ---------------------------------------------------------------------------
  * Discord webhook rendering
@@ -1327,7 +1711,10 @@ function fenceSafe(text){
 
 // Builds "header + fenced body", trimmed to fit. Returns whether it had to cut
 // anything, so the caller can attach the full text rather than lose the tail.
-function codeBlockMessage(header, body){
+// entries: the body is entries separated by blank lines (Audfprint matches), and
+// a cut goes back to the end of the last whole entry, so no entry is shown
+// without its credits or a song line without its match.
+function codeBlockMessage(header, body, { entries = false } = {}){
     // Measured as it will be sent: postWebhook() puts an invisible zero-width
     // space after the "@" of every mention (@everyone, @here, <@123>) so a file
     // name cannot ping the server, and each one makes the text a character
@@ -1352,6 +1739,9 @@ function codeBlockMessage(header, body){
             kept.push(line)
             used += line.length + 1
         }
+        const lastBlank = entries ? kept.lastIndexOf('') : -1
+        if(lastBlank > 0)
+            kept.length = lastBlank
         if(kept.length === 0){
             // One line longer than the whole budget (a minified JSON blob
             // does this). Cutting on a line boundary would leave the message
@@ -1381,20 +1771,23 @@ let keptPosts = null
 
 // One way in for every post, so rate limiting, formatting and failure
 // reporting cannot drift between the four modes.
-async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile = null){
+// announce: false leaves the console line out when all went well (the
+// Audfprint summary at the end counts the match).
+async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile = null, { announce = true, entries = false } = {}){
     // A run without Discord messages (--no-discord, or --no-prompt without a
     // webhook), or with only the "no match found" ones.
     if(!env.WEBHOOK_URL || keptPosts === 'nomatch'){
-        success(t('match_found', { file: fileBasename, mode }), mode)
+        if(announce)
+            success(t('match_found', { file: fileBasename, mode }), mode)
         return false
     }
-    const { content, truncated } = codeBlockMessage(webhookHeader(mode, fileBasename), report)
+    const { content, truncated } = codeBlockMessage(webhookHeader(mode, fileBasename), report, { entries })
     await sleep(WEBHOOK_SLEEP)
     const sent = await postWebhook(env.WEBHOOK_URL, content,
         truncated ? fullReportFile : null)
-    if(sent)
+    if(sent && announce)
         success(t(truncated ? 'match_found_webhook_sent_attached' : 'match_found_webhook_sent', { file: fileBasename, mode }), mode)
-    else
+    else if(!sent)
         // postWebhook catches its own errors and returns false, so a try/catch
         // around it would never fire: the return value is what tells a failed
         // post from a successful one.
@@ -1414,14 +1807,27 @@ async function sendNoMatchWebhook(env, mode, fileBasename, note = ''){
     return sent
 }
 
-// Single source of truth for how a match is rendered. The log file and the
-// Discord webhook both use this, so their formatting can never drift apart.
-// Two lines per entry, a third with its credits when there are credits to
-// show (match.credit), blank line between entries. compact: for the Discord
-// message itself.
-function formatMatchEntry(match, { compact = false } = {}){
+// How a match is written, in the file of its song, in !summary and on
+// Discord, so they always agree. layout (--log, see LOG_STYLES):
+//   verbose  two lines, the numbers then the matched file with its path, and
+//            a third with the credits when there are credits to show
+//            (match.credit); a blank line between entries
+//   compact  one line, [LABEL] [aligned/raw | cons% | xhits | #rank |
+//            offset s | pklz]: name | path, then " | " and the credits, their
+//            parts separated by "; ". | cannot be in a Windows file name, so
+//            the line splits back into its parts, and both parts can hold
+//            parentheses.
+// Every entry ends with a line break. short: the credits as a Discord message
+// shows them (see creditDetails).
+function formatMatchEntry(match, { layout = logStyle, short = false } = {}){
+    const label = labelText(match.confidence || 'no match').toUpperCase()
+    if(layout === 'compact'){
+        const numbers = `${match.aligned_hashes}/${match.raw_common_hashes} | ${match.consistency_pct.toFixed(2)}% | x${match.hits} | #${match.rank} | ${Number(match.offset_s).toFixed(2)}s | ${cleanText(match.source_pklz)}`
+        const credits = match.credit !== undefined ? ` | ${formatCreditLine(match.credit, { short, separator: CREDIT_SEPARATOR_COMPACT })}` : ''
+        return `[${label}] [${numbers}]: ${cleanText(match.matched_basename)} | ${cleanText(match.matched_file)}${credits}\n`
+    }
     const header = t('format_match_entry', {
-        label: labelText(match.confidence || 'no match').toUpperCase(),
+        label,
         aligned: match.aligned_hashes,
         raw: match.raw_common_hashes,
         cons: match.consistency_pct.toFixed(2),
@@ -1430,12 +1836,15 @@ function formatMatchEntry(match, { compact = false } = {}){
         pklz: match.source_pklz,
         offset: match.offset_s
     })
-    const credits = match.credit !== undefined ? `${formatCreditLine(match.credit, { compact })}\n` : ''
+    const credits = match.credit !== undefined ? `${formatCreditLine(match.credit, { short })}\n` : ''
     return `${header}\n${match.matched_basename} (${match.matched_file})\n${credits}`
 }
 
+// Between two entries: a blank line with --log verbose, nothing with compact.
+const entrySeparator = (layout = logStyle) => layout === 'compact' ? '' : '\n'
+
 function buildMatchReport(matches, options = {}){
-    return matches.map(match => formatMatchEntry(match, options)).join('\n')
+    return matches.map(match => formatMatchEntry(match, options)).join(entrySeparator(options.layout))
 }
 
 // The candidate the end-of-run summary names: the most confident label first,
@@ -1452,139 +1861,926 @@ function pickSummaryMatch(matches){
     return matches[0] || null
 }
 
-// unsearched: { failed, total } database files: a "no match" then says how much
-// of the database it does not cover.
-async function createAudfprintLogs(env, queryFiles = [], unsearched = { failed: 0, total: 0 }){
+/*
+ * ---- the search's results, song by song ----
+ * temp/_results.ndjson (scripts/audfprint.js) has the matches of one database
+ * file after another, and can be far bigger than the memory: it is read in
+ * groups of songs, so only one group is ever held at once. A results file of
+ * up to RESULT_GROUP_BYTES is one group; a bigger one is first spread over
+ * temp/by_query, the matches of each song always in the same file of it.
+ */
+const RESULT_GROUP_BYTES = 64 * 2 ** 20
+const RESULT_GROUPS_MAX = 4096
+const RESULT_GROUPS_FOLDER = join(consts.TEMP_FOLDER, 'by_query')
+const GROUP_BUFFER_BYTES = 64 * 2 ** 20  // what the spreading holds before it writes
+
+// FNV-1a: the same group for a song on every run.
+function groupOf(text, groups){
+    let hash = 0x811c9dc5
+    for(let i = 0; i < text.length; i++)
+        hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
+    return hash % groups
+}
+
+// The files to read, one group each. unreadable: lines that are not a match
+// (a run killed while it wrote can leave half a line at the end).
+async function resultGroups(){
+    const size = statSync(consts.RESULTS_FILE).size
+    const groups = Math.min(RESULT_GROUPS_MAX, Math.ceil(size / RESULT_GROUP_BYTES))
+    if(groups <= 1)
+        return { files: [consts.RESULTS_FILE], unreadable: 0 }
+    rmSync(RESULT_GROUPS_FOLDER, { recursive: true, force: true })
+    mkdirSync(RESULT_GROUPS_FOLDER, { recursive: true })
+    const files = Array.from({ length: groups }, (_, index) => join(RESULT_GROUPS_FOLDER, `${String(index).padStart(4, '0')}.ndjson`))
+    const buffers = files.map(() => [])
+    let buffered = 0
+    let unreadable = 0
+    const flush = () => {
+        buffers.forEach((lines, index) => {
+            if(lines.length === 0)
+                return
+            appendFileSync(files[index], lines.join(''), 'utf-8')
+            lines.length = 0
+        })
+        buffered = 0
+    }
+    const lines = readline.createInterface({ input: createReadStream(consts.RESULTS_FILE, { encoding: 'utf-8' }), crlfDelay: Infinity })
+    for await(const line of lines){
+        let record = null
+        try { record = line.startsWith('{') ? JSON.parse(line) : null }
+        catch { record = null }
+        if(!record || typeof record.input_file !== 'string'){
+            if(line.trim() !== '')
+                unreadable += 1
+            continue
+        }
+        buffers[groupOf(trimExtension(basename(record.input_file)), groups)].push(`${line}\n`)
+        buffered += line.length + 1
+        if(buffered >= GROUP_BUFFER_BYTES)
+            flush()
+    }
+    flush()
+    return { files: files.filter(file => existsSync(file)), unreadable }
+}
+
+// One group's matches, song by song, in name order.
+async function readGroup(file){
+    const songs = new Map()
+    let unreadable = 0
+    const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf-8' }), crlfDelay: Infinity })
+    for await(const line of lines){
+        let record = null
+        try { record = line.startsWith('{') ? JSON.parse(line) : null }
+        catch { record = null }
+        if(!record || typeof record.input_file !== 'string'){
+            if(line.trim() !== '')
+                unreadable += 1
+            continue
+        }
+        const song = trimExtension(basename(record.input_file))
+        if(!songs.has(song))
+            songs.set(song, [])
+        songs.get(song).push(record)
+    }
+    return { songs: [...songs.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), unreadable }
+}
+
+// The name of a matched file from its path, whichever system the database
+// was made on: path.basename on Linux and macOS does not split the \ of a
+// Windows path. A file name can't hold a \ on Windows, and seldom does
+// elsewhere.
+const fileNameOf = path => String(path).split(/[\\/]/).pop()
+
+// A line of temp/_results.ndjson as a match to report.
+function matchOf(record, query){
+    const aligned = Number(record.common_hashes) || 0
+    const rawCommon = Number(record.total_hashes) || 0
+    // Field names: audfprint reports "<aligned> of <raw> common hashes".
+    // The worker stores aligned as common_hashes and raw as total_hashes,
+    // so their ratio is the consistency fraction.
+    // Rounded to the two decimals it is printed with, so a label always
+    // agrees with the percentage next to it: 40 / 2001 = 1.999% prints, and
+    // counts, as 2.00%.
+    const consistencyPct = rawCommon > 0 ? Number(((aligned / rawCommon) * 100).toFixed(2)) : 0
+    return {
+        query,
+        matched_file: String(record.matched_file ?? ''),
+        matched_basename: fileNameOf(record.matched_file ?? ''),
+        aligned_hashes: aligned,
+        raw_common_hashes: rawCommon,
+        consistency_pct: consistencyPct,
+        hits: Number(record.counter) || 0,
+        rank: parseNumericField(record.rank_position),
+        offset_s: parseNumericField(record.match_time),
+        // Where that database file is (scripts/audfprint.js).
+        source_pklz: typeof record.pklz_path === 'string' ? basename(record.pklz_path) : 'unknown.pklz',
+        source_pklz_path: typeof record.pklz_path === 'string' ? record.pklz_path : null,
+        second_hashes: Number(record.second_hashes),
+        confidence: classifyMatch(aligned, consistencyPct, rawCommon, Number(record.second_hashes))
+    }
+}
+
+// The most aligned hashes first. The rest only makes the order the same on
+// every run, whichever database file was searched first.
+const byAligned = (a, b) =>
+    b.aligned_hashes - a.aligned_hashes ||
+    b.consistency_pct - a.consistency_pct ||
+    (a.matched_file < b.matched_file ? -1 : a.matched_file > b.matched_file ? 1 : 0) ||
+    (String(a.source_pklz_path) < String(b.source_pklz_path) ? -1 : String(a.source_pklz_path) > String(b.source_pklz_path) ? 1 : 0)
+
+// How the Audfprint results are written and sent.
+//   --log (LOG_STYLE in .env): the layout of each match, verbose or compact
+//   (see formatMatchEntry), in the file of each song, in !summary and on
+//   Discord.
+//   --summary-order (SUMMARY_ORDER): song, the songs of !summary by name with
+//   their matches under them, or strongest, every match of every song in one
+//   list (see MatchSpool).
+//   --webhook-style (WEBHOOK_STYLE): songs, a Discord message for each song,
+//   or summary, one message when the search ends, with !summary attached.
+//   With neither, songs for a search of up to MAX_FILES_PER_SEARCH songs and
+//   summary for a bigger one.
+const LOG_STYLES = ['verbose', 'compact']
+const SUMMARY_ORDERS = ['song', 'strongest']
+const WEBHOOK_STYLES = ['songs', 'summary']
+let logStyle = LOG_STYLES[0]
+let summaryOrder = SUMMARY_ORDERS[0]
+// null: by the number of songs of the search, decided when the search
+// starts (see settleWebhookStyle).
+let webhookStyle = null
+const webhookStyleFor = songs => webhookStyle ?? (songs > MAX_FILES_PER_SEARCH ? 'summary' : 'songs')
+
+// Decides the Discord style of a search of songs songs (Audfprint queries),
+// and says so when it is summary, as no message comes before the end.
+function settleWebhookStyle(env, songs){
+    const chosen = webhookStyle !== null
+    webhookStyle = webhookStyleFor(songs)
+    if(env.WEBHOOK_URL && webhookStyle === 'summary' && keptPosts !== 'nomatch')
+        info(t(chosen ? 'webhook_style_summary' : 'webhook_style_summary_auto', { audfprint: Mode.AUDFPRINT, count: songs, limit: MAX_FILES_PER_SEARCH }), Mode.AUDFPRINT)
+}
+
+// The console names, one by one, only the songs whose best candidate has one
+// of these labels; the others are counted (see printAudfprintSummary).
+const CONSOLE_LABELS = new Set(['very strong', 'strong'])
+
+/*
+ * ---- the search's summary files ----
+ * Every search writes three files in its folder of logs/:
+ *   !summary_<time>.txt               what the search was and how to read its
+ *                                     files, the matches of every song, the
+ *                                     answers of the other modes, and which
+ *                                     songs found nothing
+ *   !summary_high_matches_<time>.txt  every match (very strong, strong,
+ *                                     probable), one row each, for Excel
+ *   !summary_low_matches_<time>.txt   every borderline candidate, the same way
+ * Their heads are written when the search starts (see startSummaryFiles),
+ * the other modes add their answers as they come, and the Audfprint part
+ * waits in temp/ until every song is done (see SongSpool and MatchSpool):
+ * the results file has the songs in no particular order.
+ */
+let summaryFiles = null
+const SUMMARY_CHUNK_BYTES = 1 << 20
+// The largest !summary sent to Discord as one file, within what Discord takes
+// on a server without boosts. A bigger one goes in parts, one message each.
+const DISCORD_FILE_BYTES = 8 * 2 ** 20
+
+// Excel needs the byte order mark to read UTF-8 (names in Cyrillic and other
+// scripts) when the file is opened with a double click.
+const TSV_BOM = '﻿'
+const TSV_COLUMNS = ['label', 'ladder_a', 'ladder_b', 'ladder_c', 'input_file', 'matched_basename', 'aligned_hashes', 'raw_common_hashes', 'consistency_pct', 'hits', 'rank', 'offset_s', 'matched_file', 'source_pklz', 'credits']
+// A tab or a line break in a cell would start a new cell or row.
+const cleanText = value => String(value ?? '').replace(/[\t\r\n]+/g, ' ')
+// Excel reads a cell that starts with = + - or @ as a formula, and a file
+// name like "-m828BrXeSc - ....mp3" becomes #NAME?. Only text cells get the
+// apostrophe that stops it: a negative offset stays a number.
+function tsvText(value){
+    const text = cleanText(value)
+    return /^[=+\-@]/.test(text) ? `'${text}` : text
+}
+// Decimals with a comma, for an Excel set to a language that writes them so.
+// A program that reads these files needs decimal=',' (pandas) or the like.
+function tsvNumber(value, decimals = 0){
+    const number = Number(value) || 0
+    return decimals > 0 ? number.toFixed(decimals).replace('.', ',') : String(number)
+}
+// What each ladder gives on its own, whether --ladder uses it or not, empty
+// for no label.
+function ladderCells(match){
+    const own = ladderLabels(match.aligned_hashes, match.consistency_pct, match.raw_common_hashes, match.second_hashes)
+    return LADDER_WORDS.map(word => own[word] ? tsvText(labelText(own[word])) : '')
+}
+function tsvRow(match){
+    return `${[
+        tsvText(labelText(match.confidence || 'no match')),
+        ...ladderCells(match),
+        tsvText(queryName(match.query)),
+        tsvText(match.matched_basename),
+        tsvNumber(match.aligned_hashes),
+        tsvNumber(match.raw_common_hashes),
+        tsvNumber(match.consistency_pct, 2),
+        tsvNumber(match.hits),
+        tsvNumber(match.rank),
+        tsvNumber(match.offset_s, 2),
+        tsvText(match.matched_file),
+        tsvText(match.source_pklz),
+        match.credit !== undefined ? tsvText(creditDetails(match.credit, { separator: CREDIT_SEPARATOR_COMPACT })) : ''
+    ].join('\t')}\n`
+}
+
+// The thresholds of the ladders and of the review floor, a line each, as
+// the head of !summary has them.
+function ladderLines(){
+    const numbers = ladderNumbers()
+    return [
+        t(ladders.share ? 'summary_head_ladder_a' : 'summary_head_ladder_a_off', numbers),
+        t(ladders.chance ? 'summary_head_ladder_b' : 'summary_head_ladder_b_off', numbers),
+        t(ladders.separation ? 'summary_head_ladder_c' : 'summary_head_ladder_c_off', numbers),
+        t(ladders.legacy ? 'summary_head_review_legacy' : 'summary_head_review', numbers)
+    ]
+}
+
+// The numbers of the ladders, for the texts that explain them.
+function ladderNumbers(){
+    return {
+        steps: AUDFPRINT_LADDER.map(step => `${step.hashes}@${step.score}%`).join(', '),
+        floor: AUDFPRINT_MIN_SCORE,
+        base: CHANCE_BASE_HASHES,
+        factor: CHANCE_SQRT_FACTOR,
+        probable: SIG_PROBABLE,
+        strong: SIG_STRONG,
+        veryStrong: SIG_VERY_STRONG,
+        capProbable: LABEL_PROBABLE_HASHES,
+        capStrong: LABEL_STRONG_HASHES,
+        capVeryStrong: LABEL_VERY_STRONG_HASHES,
+        marginProbable: SECOND_MARGIN_PROBABLE,
+        marginStrong: SECOND_MARGIN_STRONG,
+        marginVeryStrong: SECOND_MARGIN_VERY_STRONG,
+        review: SIG_REVIEW,
+        reviewAligned: REVIEW_MIN_ALIGNED,
+        reviewCons: REVIEW_SHORT_CONS,
+        legacyAligned: LEGACY_REVIEW_ALIGNED,
+        legacyLow: LEGACY_REVIEW_LOW_SCORE_ALIGNED
+    }
+}
+
+// The time the head of !summary was written, with its distance from UTC.
+function summaryDate(){
+    const now = new Date()
+    const minutes = -now.getTimezoneOffset()
+    const two = number => String(number).padStart(2, '0')
+    return `${now.toLocaleString('sv-SE')} (UTC${minutes < 0 ? '-' : '+'}${two(Math.floor(Math.abs(minutes) / 60))}:${two(Math.abs(minutes) % 60)})`
+}
+
+// The database folder of a search as the head of !summary names it: from the
+// name of the database folder, never the whole path, as !summary can be sent
+// to Discord. parts: the folders inside it (see setupAudfprint).
+const summaryFolder = parts => [basename(consts.DATABASE_FOLDER), ...parts].join('/')
+
+/*
+ * The head of !summary: what the search was, then the legend of its files.
+ * audfprint: { parts, pklzCount, shifts, trim, threads, songs } when the
+ * search has Audfprint mode; resumed: { done, total, searching } for
+ * --resume, analyzed: { done, total } for --analyze-only.
+ */
+function summaryHead({ modes, audfprint = null, tools = null, resumed = null, analyzed = null, discord }){
+    const lines = [
+        t('summary_head_title', { version: PROGRAM_VERSION, run: basename(RESULTS_FOLDER) }),
+        t('summary_head_created', { date: summaryDate() }),
+        t('summary_head_modes', { modes: modes.join(', ') })
+    ]
+    const discordParts = [t(discord ? 'summary_head_discord_on' : 'summary_head_discord_off')]
+    if(discord && audfprint)
+        discordParts.push(`--webhook-style ${webhookStyleFor(audfprint.songs)}`)
+    if(discord && keptPosts)
+        discordParts.push(`--no-discord keep-${keptPosts}`)
+    lines.push(discordParts.join(' | '))
+    if(audfprint){
+        const trimming = Number(audfprint.trim) > 0
+        lines.push(t('summary_head_audfprint', {
+            folder: summaryFolder(audfprint.parts),
+            count: audfprint.pklzCount,
+            shifts: audfprint.shifts,
+            trim: trimming ? `${audfprint.trim}s` : t('summary_head_trim_off'),
+            threads: audfprint.threads ?? '-'
+        }))
+        lines.push(`${t('summary_head_reports')} --log ${logStyle} | --summary-order ${summaryOrder} | --ladder ${ladderText()}`)
+        lines.push(...ladderLines())
+        if(resumed)
+            lines.push(t('summary_head_resumed', resumed))
+        if(analyzed)
+            lines.push(t('summary_head_analyzed', analyzed))
+        lines.push(t('summary_head_results', { file: 'temp/_results.ndjson' }))
+    }
+    if(tools)
+        lines.push(t('summary_head_tools', { tools: describeToolchain(tools) }))
+    return `${lines.join('\n')}\n\n${summaryLegend()}\n`
+}
+
+// What every file of the search holds, and how to read it.
+function summaryLegend(withCredits = true){
+    const compact = logStyle === 'compact'
+    // A file's name, then what it holds, lined up under one another.
+    const file = (name, key) => t(key).split('\n')
+        .map((line, i) => `  ${(i === 0 ? name : '').padEnd(FILE_NAME_WIDTH)}${line}`)
+        .join('\n')
+    return `${[
+        t('legend_title'),
+        [
+            t('legend_files_title'),
+            file('!summary_<time>.txt', `legend_file_summary_${summaryOrder}`),
+            file('!summary_high_matches_<time>.txt', 'legend_file_high'),
+            file('!summary_low_matches_<time>.txt', 'legend_file_low'),
+            file(t('legend_file_song_name'), `legend_file_song_${logStyle}`),
+            file('temp/_results.ndjson', 'legend_file_raw')
+        ].join('\n'),
+        `${entryFormat(withCredits, compact)}\n${t('legend_order')}${compact ? `\n${t('legend_separators')}` : ''}`,
+        t('legend_labels_summary', SUMMARY_TABLES),
+        t('legend_numbers'),
+        legendLadders('legend_thresholds_above'),
+        ...(withCredits ? [t('legend_credits')] : []),
+        t('legend_tables'),
+        t('legend_console')
+    ].join('\n\n')}\n`
+}
+// The longest name in the list of files of the search, and the space after it.
+const FILE_NAME_WIDTH = '!summary_high_matches_<time>.txt'.length + 3
+
+// Writes the heads of the three summary files: see summaryHead.
+function startSummaryFiles(options){
+    if(!existsSync(RESULTS_FOLDER))
+        mkdirSync(RESULTS_FOLDER, { recursive: true })
+    const run = basename(RESULTS_FOLDER)
+    const head = summaryHead(options)
+    const tableHead = `${TSV_BOM}${TSV_COLUMNS.join('\t')}\n`
+    summaryFiles = {
+        summary: join(RESULTS_FOLDER, `!summary_${run}.txt`),
+        high: join(RESULTS_FOLDER, `!summary_high_matches_${run}.txt`),
+        low: join(RESULTS_FOLDER, `!summary_low_matches_${run}.txt`),
+        headBytes: Buffer.byteLength(head, 'utf-8'),
+        tableHeadBytes: Buffer.byteLength(tableHead, 'utf-8')
+    }
+    writeFileSync(summaryFiles.summary, head, 'utf-8')
+    writeFileSync(summaryFiles.high, tableHead, 'utf-8')
+    writeFileSync(summaryFiles.low, tableHead, 'utf-8')
+    process.removeListener('exit', dropBareSummaries)
+    process.on('exit', dropBareSummaries)
+}
+
+// A run that ends early (Ctrl+C, a crash) before anything is added to the
+// heads of its summary files, such as an Audfprint search stopped before its
+// results, takes the three files away, then its folder in logs if that leaves
+// it empty.
+function dropBareSummaries(code){
+    if(code === 0 || !summaryFiles)
+        return
+    const sizeOf = file => {
+        try { return statSync(file).size }
+        catch { return -1 }
+    }
+    if(sizeOf(summaryFiles.summary) !== summaryFiles.headBytes
+        || sizeOf(summaryFiles.high) !== summaryFiles.tableHeadBytes
+        || sizeOf(summaryFiles.low) !== summaryFiles.tableHeadBytes)
+        return
+    for(const file of [summaryFiles.summary, summaryFiles.high, summaryFiles.low]){
+        try { unlinkSync(file) }
+        catch { /* already gone */ }
+    }
+    removeEmptyFolders(RESULTS_FOLDER, RESULTS_FOLDER)
+}
+
+function appendSummary(text){
+    if(summaryFiles)
+        appendFileSync(summaryFiles.summary, text, 'utf-8')
+}
+
+// The answer of another mode for a song, in !summary as in its own file.
+function summaryModeAnswer(mode, fileBasename, text, resultsFile){
+    appendSummary(`--- [${mode}] ${fileBasename} ---\n${String(text).trimEnd()}\n\n(${t('summary_results_file', { file: basename(resultsFile) })})\n`)
+}
+
+/*
+ * Text kept song by song in temp/ and then written with the songs by name,
+ * the way !summary and the two tables list them. The text of each song is
+ * added in one go (the results come song by song), so only where each song
+ * starts and ends is kept in memory.
+ */
+class SongSpool {
+    constructor(key){
+        this.path = join(consts.TEMP_FOLDER, `_${key}.spool`)
+        this.fd = openSync(this.path, 'w+')
+        this.size = 0
+        this.songs = []
+        this.current = null
+        this.waiting = []
+        this.waitingBytes = 0
+    }
+
+    add(song, text){
+        if(text === '')
+            return
+        if(this.current?.song !== song){
+            this.current = { song, offset: this.size + this.waitingBytes, length: 0 }
+            this.songs.push(this.current)
+        }
+        const bytes = Buffer.from(text, 'utf-8')
+        this.current.length += bytes.length
+        this.waiting.push(bytes)
+        this.waitingBytes += bytes.length
+        if(this.waitingBytes >= SUMMARY_CHUNK_BYTES)
+            this.flush()
+    }
+
+    flush(){
+        const bytes = Buffer.concat(this.waiting)
+        let written = 0
+        while(written < bytes.length)
+            written += writeSync(this.fd, bytes, written, bytes.length - written, this.size + written)
+        this.size += bytes.length
+        this.waiting = []
+        this.waitingBytes = 0
+    }
+
+    // Adds the text of every song, songs by name, at the end of file.
+    appendTo(file){
+        this.flush()
+        const songs = [...this.songs].sort((a, b) => a.song < b.song ? -1 : a.song > b.song ? 1 : a.offset - b.offset)
+        const out = openSync(file, 'a')
+        try {
+            for(const { offset, length } of songs){
+                for(let done = 0; done < length;){
+                    const bytes = readBytes(this.fd, offset + done, Math.min(SUMMARY_CHUNK_BYTES, length - done))
+                    if(bytes.length === 0)
+                        break
+                    writeSync(out, bytes)
+                    done += bytes.length
+                }
+            }
+        }
+        finally {
+            closeSync(out)
+        }
+    }
+
+    remove(){
+        try { closeSync(this.fd) }
+        catch { /* already closed */ }
+        rmSync(this.path, { force: true })
+    }
+}
+
+function readBytes(fd, position, length){
+    const bytes = Buffer.alloc(length)
+    let read = 0
+    while(read < length){
+        const got = readSync(fd, bytes, read, length - read, position + read)
+        if(got === 0)
+            break
+        read += got
+    }
+    return bytes.subarray(0, read)
+}
+
+/*
+ * The matches of every song in one list, for --summary-order strongest:
+ * most aligned hashes first, then the highest share, then the matched file
+ * by its path (the order each song's own matches have, see byAligned), then
+ * the pklz and the song. The entries wait in temp/; the memory holds the
+ * numbers they are sorted on and where each one is. The rest of the key is
+ * read back from the spool only for entries with the same numbers.
+ */
+class MatchSpool {
+    constructor(key){
+        this.path = join(consts.TEMP_FOLDER, `_${key}.spool`)
+        this.fd = openSync(this.path, 'w+')
+        this.size = 0
+        this.aligned = []
+        this.shares = []
+        this.offsets = []
+        this.keyLengths = []
+        this.lengths = []
+        this.waiting = []
+        this.waitingBytes = 0
+    }
+
+    get count(){
+        return this.aligned.length
+    }
+
+    add(song, match, text){
+        const key = Buffer.from(`${match.matched_file}\u0000${match.source_pklz_path}\u0000${song}`, 'utf-8')
+        const entry = Buffer.from(text, 'utf-8')
+        this.aligned.push(match.aligned_hashes)
+        this.shares.push(match.consistency_pct)
+        this.offsets.push(this.size + this.waitingBytes)
+        this.keyLengths.push(key.length)
+        this.lengths.push(entry.length)
+        this.waiting.push(key, entry)
+        this.waitingBytes += key.length + entry.length
+        if(this.waitingBytes >= SUMMARY_CHUNK_BYTES)
+            this.flush()
+    }
+
+    flush(){
+        const bytes = Buffer.concat(this.waiting)
+        let written = 0
+        while(written < bytes.length)
+            written += writeSync(this.fd, bytes, written, bytes.length - written, this.size + written)
+        this.size += bytes.length
+        this.waiting = []
+        this.waitingBytes = 0
+    }
+
+    key(index){
+        return readBytes(this.fd, this.offsets[index], this.keyLengths[index]).toString('utf-8')
+    }
+
+    entry(index){
+        return readBytes(this.fd, this.offsets[index] + this.keyLengths[index], this.lengths[index]).toString('utf-8')
+    }
+
+    order(){
+        this.flush()
+        const order = Array.from({ length: this.count }, (_, index) => index)
+        order.sort((a, b) => this.aligned[b] - this.aligned[a] || this.shares[b] - this.shares[a] || a - b)
+        for(let start = 0; start < order.length;){
+            let end = start + 1
+            while(end < order.length && this.aligned[order[end]] === this.aligned[order[start]] && this.shares[order[end]] === this.shares[order[start]])
+                end++
+            if(end - start > 1){
+                const keys = new Map(order.slice(start, end).map(index => [index, this.key(index)]))
+                const run = order.slice(start, end).sort((a, b) => keys.get(a) < keys.get(b) ? -1 : keys.get(a) > keys.get(b) ? 1 : a - b)
+                order.splice(start, run.length, ...run)
+            }
+            start = end
+        }
+        return order
+    }
+
+    remove(){
+        try { closeSync(this.fd) }
+        catch { /* already closed */ }
+        rmSync(this.path, { force: true })
+    }
+}
+
+// A match in the strongest-first list of !summary, after the song it was
+// found for.
+function strongestEntry(song, match){
+    return logStyle === 'compact'
+        ? `${cleanText(song)} -> ${formatMatchEntry(match)}`
+        : `${t('summary_song_line', { file: song })}\n${formatMatchEntry(match)}`
+}
+
+// The end of !summary: how much of the database the search covered, and the
+// songs with no match. unsearched: { failed, total, lines, done } (done: the
+// database files searched when the reports were written, see
+// analyzeSearch); songs: [{ query, best }].
+function summaryCoverage(unsearched, songs){
+    const lines = ['', t('summary_coverage_title')]
+    const { failed = 0, total = 0, lines: failedLines = [], done = null } = unsearched
+    if(total > 0){
+        if(done !== null && done < total)
+            lines.push(t('summary_coverage_partial', { done, total }))
+        if(failed > 0){
+            lines.push(t('summary_coverage_failed', { failed, total }))
+            for(const line of failedLines){
+                const [path, reason] = line.split('\t')
+                lines.push(t('failed_shard_line', { path: basename(path), reason: reason || t('unknown_error') }).trimStart())
+            }
+            lines.push(t('summary_coverage_failed_scope', { searched: total - failed, total }))
+        }
+        else
+            lines.push(t('summary_coverage_ok', { total }))
+    }
+    const byName = (a, b) => a < b ? -1 : a > b ? 1 : 0
+    const silent = songs.filter(({ best }) => !best).map(({ query }) => query).sort(byName)
+    const weak = songs.filter(({ best }) => best && !MATCH_LABELS.has(best.confidence)).map(({ query }) => query).sort(byName)
+    const none = `  ${t('summary_coverage_none')}`
+    lines.push('', t('summary_coverage_silent', { count: silent.length }), ...(silent.length > 0 ? silent.map(query => `  ${query}`) : [none]))
+    lines.push('', t('summary_coverage_weak', { count: weak.length }), ...(weak.length > 0 ? weak.map(query => `  ${query}`) : [none]))
+    return `${lines.join('\n')}\n\n`
+}
+
+// The best match of a song, as the summary message and the console show it.
+const slimMatch = match => match && {
+    confidence: match.confidence,
+    aligned_hashes: match.aligned_hashes,
+    raw_common_hashes: match.raw_common_hashes,
+    consistency_pct: match.consistency_pct,
+    matched_basename: match.matched_basename,
+    matched_file: match.matched_file,
+    source_pklz: match.source_pklz
+}
+
+// Songs by their best match, the most aligned hashes first (see byAligned).
+const byBest = (a, b) =>
+    b.best.aligned_hashes - a.best.aligned_hashes ||
+    b.best.consistency_pct - a.best.consistency_pct ||
+    (a.best.matched_file < b.best.matched_file ? -1 : a.best.matched_file > b.best.matched_file ? 1 : 0) ||
+    (a.query < b.query ? -1 : a.query > b.query ? 1 : 0)
+
+// !summary as Discord takes it: the file itself, or, when it is bigger than
+// DISCORD_FILE_BYTES, parts of it in temp/. A part ends between two blocks
+// (each block starts with a "--- [" line: a song, a mode, the list of every
+// match). A block bigger than a part is cut between whole entries: at a
+// blank line with --log verbose, at any line with compact, where each entry
+// is a line.
+async function summaryAttachments(path){
+    if(statSync(path).size <= DISCORD_FILE_BYTES)
+        return [path]
+    const parts = []
+    const name = parse(path).name
+    let part = []
+    let bytes = 0
+    let entry = []
+    let entryBytes = 0
+    // The block being read, entry by entry, until it is known to fit in a
+    // part; once it is too big for one, its entries go out one by one.
+    let block = []
+    let blockBytes = 0
+    let cutting = false
+    const save = () => {
+        const file = join(consts.TEMP_FOLDER, `${name}_part${parts.length + 1}.txt`)
+        writeFileSync(file, part.join(''), 'utf-8')
+        parts.push(file)
+        part = []
+        bytes = 0
+    }
+    const add = (lines, size) => {
+        if(bytes > 0 && bytes + size > DISCORD_FILE_BYTES)
+            save()
+        part.push(...lines)
+        bytes += size
+    }
+    const endEntry = () => {
+        if(entry.length === 0)
+            return
+        if(cutting)
+            add(entry, entryBytes)
+        else {
+            block.push({ lines: entry, size: entryBytes })
+            blockBytes += entryBytes
+            if(blockBytes > DISCORD_FILE_BYTES){
+                cutting = true
+                block.forEach(({ lines, size }) => add(lines, size))
+                block = []
+                blockBytes = 0
+            }
+        }
+        entry = []
+        entryBytes = 0
+    }
+    const endBlock = () => {
+        if(block.length > 0)
+            add(block.flatMap(({ lines }) => lines), blockBytes)
+        block = []
+        blockBytes = 0
+        cutting = false
+    }
+    const lines = readline.createInterface({ input: createReadStream(path, { encoding: 'utf-8' }), crlfDelay: Infinity })
+    for await(const line of lines){
+        const blockStart = line.startsWith('--- [')
+        if(blockStart){
+            endEntry()
+            endBlock()
+        }
+        entry.push(`${line}\n`)
+        entryBytes += Buffer.byteLength(line) + 1
+        if((logStyle === 'compact' && !blockStart) || line === '')
+            endEntry()
+    }
+    endEntry()
+    endBlock()
+    if(part.length > 0)
+        save()
+    return parts
+}
+
+// The summary style's Discord message: how many songs have a match, the best
+// match of each one, the most aligned hashes first, as many as fit, with
+// !summary attached. A !summary of more than DISCORD_FILE_BYTES goes in
+// parts, one message each. With no match, a message that says so.
+async function sendSummaryWebhook(env, songs, total){
+    if(!env.WEBHOOK_URL || !summaryFiles)
+        return
+    const failed = () => warning(t('summary_webhook_failed', { mode: Mode.AUDFPRINT, file: summaryFiles.summary }), Mode.AUDFPRINT)
+    const matched = songs.filter(({ best }) => MATCH_LABELS.has(best?.confidence)).sort(byBest)
+    if(matched.length === 0){
+        if(keptPosts === 'match')
+            return
+        await sleep(WEBHOOK_SLEEP)
+        if(!await postWebhook(env.WEBHOOK_URL, escapeMarkdown(t('webhook_summary_none', { mode: Mode.AUDFPRINT, total }))))
+            failed()
+        return
+    }
+    if(keptPosts === 'nomatch')
+        return
+    const labels = CONFIDENCE_ORDER.filter(label => MATCH_LABELS.has(label))
+        .map(label => ({ label, count: matched.filter(({ best }) => best.confidence === label).length }))
+        .filter(({ count }) => count > 0)
+        .map(({ label, count }) => t('webhook_summary_label_count', { count, label: labelText(label) }))
+        .join(', ')
+    const header = escapeMarkdown(t('webhook_summary_header', { mode: Mode.AUDFPRINT, matched: matched.length, total, labels }))
+    const blocks = matched.map(({ query, best }) => `${labelText(best.confidence).toUpperCase()}  ${queryName(query)}\n    ${best.matched_basename}`)
+    const bodyOf = shown => [...blocks.slice(0, shown), ...(shown < blocks.length ? [t('webhook_summary_more', { count: blocks.length - shown })] : [])].join('\n\n')
+    let shown = 0
+    while(shown < blocks.length && !codeBlockMessage(header, bodyOf(shown + 1)).truncated)
+        shown++
+    const attachments = await summaryAttachments(summaryFiles.summary)
+    let sent = 0
+    for(const [index, file] of attachments.entries()){
+        const content = index === 0
+            ? codeBlockMessage(header, bodyOf(Math.max(1, shown)), { entries: true }).content
+            : escapeMarkdown(t('webhook_summary_part', { mode: Mode.AUDFPRINT, part: index + 1, parts: attachments.length }))
+        await sleep(WEBHOOK_SLEEP)
+        if(await postWebhook(env.WEBHOOK_URL, content, file))
+            sent += 1
+        if(file !== summaryFiles.summary)
+            rmSync(file, { force: true })
+    }
+    if(sent === attachments.length)
+        success(t('summary_webhook_sent', { mode: Mode.AUDFPRINT, count: matched.length }), Mode.AUDFPRINT)
+    else
+        failed()
+}
+
+// unsearched: { failed, total, lines, done }: the database files that could
+// not be searched, which a "no match" then does not cover (see
+// reportFailedShards), and with --analyze-only of a stopped search how many
+// had been searched.
+// Returns { songs: [{ query, best }], total, files }.
+async function createAudfprintLogs(env, queryFiles = [], unsearched = { failed: 0, total: 0, lines: [] }){
     const gapNote = unsearched.failed > 0
         ? t('unsearched_gap_note', { failed: unsearched.failed, total: unsearched.total })
         : ''
-    const withGapNote = line => line.replace(/\.?$/, end => `${gapNote}${end}`)
+    const nothing = { songs: [], total: 0, files: null }
     if(!existsSync(consts.RESULTS_FILE)){
         warning(t('no_audfprint_results_file', { audfprint: Mode.AUDFPRINT }), Mode.AUDFPRINT)
-        return []
+        return nothing
     }
-    // Read entry by entry: the results of a large search can be bigger than the
-    // longest string Node can hold (about 512 MB; see utils/bigjson.js).
-    const matchesByInput = {}
-    const addMatch = (resultKey, match) => {
-        const inputBasename = trimExtension(basename(match.input_file))
-        const aligned = Number(match.common_hashes) || 0
-        const rawCommon = Number(match.total_hashes) || 0
-        // Field names: audfprint reports "<aligned> of <raw> common hashes".
-        // The worker stores aligned as common_hashes and raw as total_hashes,
-        // so their ratio is the consistency fraction.
-        // Rounded to the two decimals it is printed with, so a label always
-        // agrees with the percentage next to it: 40 / 2001 = 1.999% prints, and
-        // counts, as 2.00%.
-        const consistencyPct = rawCommon > 0 ? Number(((aligned / rawCommon) * 100).toFixed(2)) : 0
-        if(!matchesByInput[inputBasename])
-            matchesByInput[inputBasename] = []
-        matchesByInput[inputBasename].push({
-            query: inputBasename,
-            matched_file: match.matched_file,
-            matched_basename: basename(match.matched_file),
-            aligned_hashes: aligned,
-            raw_common_hashes: rawCommon,
-            consistency_pct: consistencyPct,
-            hits: match.counter,
-            rank: parseNumericField(match.rank_position),
-            offset_s: parseNumericField(match.match_time),
-            source_pklz: extractPklzName(resultKey),
-            // Where that database file is (scripts/audfprint.js). Results
-            // from a checkpoint written before it kept this have only the name.
-            source_pklz_path: typeof match.pklz_path === 'string' ? match.pklz_path : null,
-            confidence: classifyMatch(aligned, consistencyPct)
-        })
-    }
-    try { readObjectLines(consts.RESULTS_FILE, addMatch) }
+    // A message for each song, or, without Discord, the console line of
+    // each song that one would come with.
+    const perSong = !env.WEBHOOK_URL || webhookStyleFor(queryFiles.length) === 'songs'
+    let groups
+    try { groups = await resultGroups() }
     catch(error){
         warning(t('could_not_parse_results', { audfprint: Mode.AUDFPRINT, error: error.message }), Mode.AUDFPRINT)
-        return []
+        return nothing
     }
+    let unreadable = groups.unreadable
 
     // Who made each source pklz and who suggested it. null: the credits map
-    // could not be read, and entries keep their two lines.
-    const allMatches = Object.values(matchesByInput).flat()
-    const credits = allMatches.length > 0 ? await prepareCredits() : null
-    // Entries whose credits miss who made the pklz or who suggested it.
+    // could not be read, and entries have no credits.
+    const credits = statSync(consts.RESULTS_FILE).size > 0 ? await prepareCredits() : null
+    const withCredits = Boolean(credits)
+    // The legend heads the file of each song with --log verbose; compact
+    // files are the entries alone.
+    const legend = logStyle === 'verbose' ? logLegend(withCredits) : ''
+    let looked = 0
+    let found = 0
+    // Entries whose credits miss who made the pklz or who suggested it (who
+    // scraped it, for a ReverbNation pklz, whose rows suggest nothing).
     let missingCredits = 0
-    if(credits){
-        info(t('credits_lookup_start', { count: allMatches.length }), Mode.AUDFPRINT)
-        let found = 0
-        for(const match of allMatches){
-            match.credit = credits.lookup({ pklzPath: match.source_pklz_path, pklzName: match.source_pklz, matchedFile: match.matched_file })
-            if(match.credit.found)
-                found += 1
-            if(!match.credit.found || match.credit.possibly || match.credit.fingerprinters.length === 0 || match.credit.suggesters.length === 0)
-                missingCredits += 1
-        }
-        info(t('credits_lookup_done', { found, total: allMatches.length }), Mode.AUDFPRINT)
+    const giveCredits = match => {
+        if(!credits)
+            return
+        match.credit = credits.lookup({ pklzPath: match.source_pklz_path, pklzName: match.source_pklz, matchedFile: match.matched_file })
+        looked += 1
+        if(match.credit.found)
+            found += 1
+        const { credit } = match
+        const missing = credit.reverbnation ? credit.scrapers.length === 0 : (credit.fingerprinters.length === 0 || credit.suggesters.length === 0)
+        if(!credit.found || credit.possibly || missing)
+            missingCredits += 1
     }
-    const legend = logLegend(Boolean(credits))
 
     const summary = []
-    for(const [inputBasename, matches] of Object.entries(matchesByInput)){
-        // Absolute aligned-hash count is the statistic audfprint's own docs
-        // characterize, so it is the primary sort key.
-        matches.sort((a, b) => b.aligned_hashes - a.aligned_hashes)
-
-        // The result file. Same legend and entry format as the webhook
-        // below: both go through formatMatchEntry().
-        // Only the result file says where the credits come from, not Discord.
-        const sheetNote = credits ? `${t('log_credits_sheet_note', { url: CREDITS_SHEET })}\n\n` : ''
-        createMatchLog(inputBasename, matches, `${legend}${sheetNote}`)
-
-        summary.push({ query: inputBasename, best: pickSummaryMatch(matches) })
-
-        const webhookMatches = matches.filter(match =>
-            match.confidence !== null && match.confidence !== 'borderline')
-        const basenameWithFormat = queryName(inputBasename)
-        if(webhookMatches.length > 0){
-            const tempFile = join(consts.TEMP_FOLDER, `${inputBasename}.webhook.txt`)
-            // The attachment keeps the legend and every entry, and is only
-            // sent when the message had to be cut. The message itself carries
-            // the entries alone: the legend is the same sixteen lines every
-            // time and would crowd out the actual matches inside 2000
-            // characters. It stays in the on-disk log either way.
-            writeFileSync(tempFile, `${legend}${buildMatchReport(webhookMatches)}`, 'utf-8')
-            await sendMatchWebhook(env, Mode.AUDFPRINT, basenameWithFormat,
-                buildMatchReport(webhookMatches, { compact: true }), tempFile)
-            unlinkSync(tempFile)
+    const searched = new Set()
+    const spools = {
+        songs: summaryOrder === 'song' ? new SongSpool('summary_songs') : null,
+        strongest: summaryOrder === 'strongest' ? new MatchSpool('summary_strongest') : null,
+        high: new SongSpool('summary_high'),
+        low: new SongSpool('summary_low')
+    }
+    try {
+        for(const file of groups.files){
+            const group = await readGroup(file)
+            unreadable += group.unreadable
+            for(const [inputBasename, records] of group.songs){
+                searched.add(inputBasename)
+                const matches = records.map(record => matchOf(record, inputBasename)).sort(byAligned)
+                const song = queryName(inputBasename)
+                for(const match of matches)
+                    giveCredits(match)
+                const logFile = createMatchLog(inputBasename, matches, legend)
+                const high = matches.filter(match => MATCH_LABELS.has(match.confidence))
+                if(high.length > 0 && spools.songs){
+                    spools.songs.add(inputBasename, `--- [${Mode.AUDFPRINT}] ${cleanText(song)} ---\n`)
+                    for(let start = 0; start < high.length; start += 1000)
+                        spools.songs.add(inputBasename, `${buildMatchReport(high.slice(start, start + 1000))}${start + 1000 < high.length ? entrySeparator() : ''}`)
+                    spools.songs.add(inputBasename, `\n${t('summary_song_count', { count: high.length, file: basename(logFile) })}\n`)
+                }
+                else if(spools.strongest)
+                    for(const match of high)
+                        spools.strongest.add(song, match, strongestEntry(song, match))
+                for(const match of high)
+                    spools.high.add(inputBasename, tsvRow(match))
+                for(const match of matches.filter(match => match.confidence === 'borderline'))
+                    spools.low.add(inputBasename, tsvRow(match))
+                const best = pickSummaryMatch(matches)
+                summary.push({ query: inputBasename, best: slimMatch(best) })
+                if(!perSong)
+                    continue
+                if(high.length > 0){
+                    const tempFile = join(consts.TEMP_FOLDER, `${inputBasename}.webhook.txt`)
+                    // The attachment has every entry (and the legend with
+                    // --log verbose), and is only sent when the message had
+                    // to be cut. The message itself carries the entries alone:
+                    // the legend would crowd out the matches inside 2000
+                    // characters. It stays in the file of the song either way.
+                    writeFileSync(tempFile, `${legend}${buildMatchReport(high)}`, 'utf-8')
+                    await sendMatchWebhook(env, Mode.AUDFPRINT, song,
+                        buildMatchReport(high, { short: true }), tempFile,
+                        { announce: CONSOLE_LABELS.has(best.confidence), entries: logStyle === 'verbose' })
+                    unlinkSync(tempFile)
+                }
+                else
+                    // Candidates came back, but none cleared the confidence
+                    // bar: counted in the summary at the end.
+                    await sendNoMatchWebhook(env, Mode.AUDFPRINT, song, gapNote)
+            }
         }
-        else {
-            // Candidates came back, but none cleared the confidence bar.
-            empty(withGapNote(t('no_match_found', { file: basenameWithFormat, mode: Mode.AUDFPRINT })), Mode.AUDFPRINT)
-            await sendNoMatchWebhook(env, Mode.AUDFPRINT, basenameWithFormat, gapNote)
+        rmSync(RESULT_GROUPS_FOLDER, { recursive: true, force: true })
+        if(unreadable > 0)
+            warning(t('results_lines_unreadable', { count: unreadable, file: basename(consts.RESULTS_FILE) }), Mode.AUDFPRINT)
+
+        // Inputs audfprint returned nothing at all for never appear in the
+        // results file, so they would otherwise go unreported in both
+        // directions.
+        for(const afpt of queryFiles){
+            const inputBasename = trimExtension(basename(afpt))
+            if(searched.has(inputBasename))
+                continue
+            searched.add(inputBasename)
+            summary.push({ query: inputBasename, best: null })
+            if(perSong)
+                await sendNoMatchWebhook(env, Mode.AUDFPRINT, queryName(inputBasename), gapNote)
+        }
+        if(credits && looked > 0)
+            info(t('credits_lookup_done', { found, total: looked }), Mode.AUDFPRINT)
+
+        if(!summaryFiles)
+            startSummaryFiles({ modes: [Mode.AUDFPRINT], discord: Boolean(env.WEBHOOK_URL) })
+        if(spools.songs)
+            spools.songs.appendTo(summaryFiles.summary)
+        else if(spools.strongest.count > 0){
+            const fd = openSync(summaryFiles.summary, 'a')
+            try {
+                let chunk = `--- [${Mode.AUDFPRINT}] ${t('summary_strongest_title', { count: spools.strongest.count })} ---\n`
+                spools.strongest.order().forEach((index, at) => {
+                    chunk += `${at > 0 ? entrySeparator() : ''}${spools.strongest.entry(index)}`
+                    if(chunk.length >= SUMMARY_CHUNK_BYTES){
+                        writeFileSync(fd, chunk)
+                        chunk = ''
+                    }
+                })
+                writeFileSync(fd, chunk)
+            }
+            finally {
+                closeSync(fd)
+            }
+        }
+        appendSummary(summaryCoverage(unsearched, summary))
+        spools.high.appendTo(summaryFiles.high)
+        spools.low.appendTo(summaryFiles.low)
+        const total = summary.length
+        if(!perSong)
+            await sendSummaryWebhook(env, summary, total)
+        // The sheet is only downloaded when asked: say how, now that it might help.
+        if(missingCredits > 0)
+            info(t('credits_update_hint', { count: missingCredits, launcher: UPDATE_LAUNCHER }), Mode.AUDFPRINT)
+        return {
+            songs: summary.sort((a, b) => a.query < b.query ? -1 : a.query > b.query ? 1 : 0),
+            total,
+            files: summaryFiles
         }
     }
-
-    // Inputs audfprint returned nothing at all for never appear in the results
-    // file, so they would otherwise go unreported in both directions.
-    for(const afpt of queryFiles){
-        const inputBasename = trimExtension(basename(afpt))
-        if(matchesByInput[inputBasename])
-            continue
-        const basenameWithFormat = queryName(inputBasename)
-        empty(withGapNote(t('no_candidates_for_file', { file: basenameWithFormat, mode: Mode.AUDFPRINT })), Mode.AUDFPRINT)
-        await sendNoMatchWebhook(env, Mode.AUDFPRINT, basenameWithFormat, gapNote)
+    finally {
+        for(const spool of Object.values(spools))
+            spool?.remove()
     }
-    // The sheet is only downloaded when asked: say how, now that it might help.
-    if(missingCredits > 0)
-        info(t('credits_update_hint', { count: missingCredits, launcher: UPDATE_LAUNCHER }), Mode.AUDFPRINT)
-    return summary
 }
 
 // Shards audfprint.js could not search (corrupt/truncated .pklz, out of memory,
 // deleted mid-run). The run still completes without them, so they are
 // reported with a warning: "no match" means less when part of the database
 // was never searched.
-// Returns how many files could not be searched.
+// Returns the lines of temp/_failed_pklzs.txt: path, tab, reason.
 async function reportFailedShards(env, pklzCount){
     let lines = []
     try { lines = readFileSync(FAILED_PKLZS_FILE, 'utf-8').split('\n').filter(line => line.trim() !== '') }
-    catch { return 0 }
+    catch { return [] }
     if(lines.length === 0)
-        return 0
+        return []
     warning(t('failed_shards_header', { count: lines.length, total: pklzCount }), Mode.AUDFPRINT)
     for(const line of lines.slice(0, 20)){
         const [path, reason] = line.split('\t')
@@ -1611,31 +2807,37 @@ async function reportFailedShards(env, pklzCount){
         if(!await postWebhook(env.WEBHOOK_URL, content, truncated ? FAILED_PKLZS_FILE : null))
             warning(t('failed_shards_webhook_failed'), Mode.AUDFPRINT)
     }
-    return lines.length
+    return lines
 }
 
-function printAudfprintSummary(summary){
-    if(summary.length === 0)
+// The end of the report: the songs whose best candidate is very strong or
+// strong (CONSOLE_LABELS), by name, then how many songs got each of the
+// other answers, then where every match and borderline candidate is.
+function summaryDescription(best){
+    return t('summary_description', {
+        aligned: best.aligned_hashes,
+        cons: best.consistency_pct.toFixed(2),
+        file: best.matched_basename,
+        pklz: best.source_pklz
+    })
+}
+
+function printAudfprintSummary({ songs, total, files }){
+    if(total === 0)
         return
-    info(t('audfprint_summary_header'), Mode.AUDFPRINT)
-    for(const { query, best } of summary){
-        if(!best){
-            empty(t('no_candidates_returned', { query }), Mode.AUDFPRINT)
-            continue
-        }
-        const description = t('summary_description', {
-            aligned: best.aligned_hashes,
-            cons: best.consistency_pct.toFixed(2),
-            file: best.matched_basename,
-            pklz: best.source_pklz
-        })
-        if(best.confidence && best.confidence !== 'borderline')
-            success(t('confident_match', { query, confidence: labelText(best.confidence).toUpperCase(), description }), Mode.AUDFPRINT)
-        else if(best.confidence === 'borderline')
-            warning(t('borderline_match', { query, description }), Mode.AUDFPRINT)
-        else
-            empty(t('no_confident_match', { query, description }), Mode.AUDFPRINT)
-    }
+    const shown = songs.filter(({ best }) => CONSOLE_LABELS.has(best?.confidence))
+    info(t('audfprint_summary_header', { shown: shown.length, total }), Mode.AUDFPRINT)
+    for(const { query, best } of shown)
+        success(t('confident_match', { query, confidence: labelText(best.confidence).toUpperCase(), description: summaryDescription(best) }), Mode.AUDFPRINT)
+    const songsWith = test => songs.filter(({ best }) => test(best)).length
+    info(t('audfprint_summary_tally', {
+        probable: songsWith(best => best?.confidence === 'probable'),
+        borderline: songsWith(best => best?.confidence === 'borderline'),
+        weak: songsWith(best => best !== null && best.confidence === null),
+        silent: songsWith(best => best === null)
+    }), Mode.AUDFPRINT)
+    if(files)
+        info(t('audfprint_summary_files', { summary: basename(files.summary), high: basename(files.high), low: basename(files.low) }), Mode.AUDFPRINT)
 }
 
 /* ---------------------------------------------------------------------------
@@ -1797,9 +2999,14 @@ function toolError(error){
 // answer.
 const answers = new Map()
 
-function noteAnswer(file, mode){
-    const name = trimExtension(basename(file)).toLowerCase()
-    answers.set(name, new Set([...(answers.get(name) || []), mode]))
+// files is one file or a list of them (all the queries of an Audfprint
+// search, which can be tens of thousands of .afpt files), and ANSWERS_FILE is
+// written once per call.
+function noteAnswer(files, mode){
+    for(const file of [files].flat()){
+        const name = trimExtension(basename(file)).toLowerCase()
+        answers.set(name, new Set([...(answers.get(name) || []), mode]))
+    }
     const saved = Object.fromEntries([...answers].map(([key, modes]) => [key, [...modes]]))
     try { writeFileSync(ANSWERS_FILE, JSON.stringify(saved), 'utf-8') }
     catch { /* only --move-searched after --resume depends on it */ }
@@ -1889,6 +3096,7 @@ async function musicbrainz(env, file, extension, duration){
         if(found){
             const results = answer.matches.map(result => `[${result.score}% | EXT-${result.extension} | DUR-${result.duration}]: ${consts.ACOUSTID_TRACK_ENDPOINT}/${result.trackId}`)
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.MUSICBRAINZ, `${results.join('\n')}\n`)
+            summaryModeAnswer(Mode.MUSICBRAINZ, fileBasename, results.join('\n'), resultsFile)
             await sendMatchWebhook(env, Mode.MUSICBRAINZ, fileBasename, results.join('\n'), resultsFile)
             return
         }
@@ -2207,6 +3415,7 @@ async function audiotag(env, file){
             noteAnswer(file, Mode.AUDIOTAG)
         if(response.match){
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.AUDIOTAG, `${JSON.stringify(response.match)}\n`)
+            summaryModeAnswer(Mode.AUDIOTAG, fileBasename, JSON.stringify(response.match, null, 2), resultsFile)
             // Pretty-printed for the message: one long JSON line is unreadable
             // in a code block, and the raw form is still what hits the log.
             await sendMatchWebhook(env, Mode.AUDIOTAG, fileBasename,
@@ -2335,6 +3544,7 @@ async function shazam(env, file){
             // two parts side by side.
             const note = answer.at.length === 1 ? t('shazam_found_short', where) : t('shazam_found_in', where)
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${note}\n`)
+            summaryModeAnswer(Mode.SHAZAM, fileBasename, song, resultsFile)
             await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile)
         }
         else if(answer.song){
@@ -2393,7 +3603,7 @@ async function checkTools(env, needs){
 }
 
 // Each matching thread holds one database table, and while it loads one it
-// needs about MATCHER_PEAK_BYTES. When memory is short, fewer threads: better
+// needs about matcherPeakBytes(). When memory is short, fewer threads: better
 // than shards failing with MemoryError or Windows paging for hours.
 // On macOS, freemem() counts only the memory nothing has used yet, often
 // under 1 GB however much the system can hand back: every search would get
@@ -2409,26 +3619,74 @@ function availableMemoryBytes(){
     return freemem()
 }
 
-// THREADS in .env when it is a whole number from 1 to consts.MAX_CORES_ALLOWED,
-// otherwise the processor's threads, at most that many: the threads a search
-// asks for without --threads.
+// The most threads --threads and THREADS can ask for: the processor's threads.
+function threadsAllowed(){
+    return availableParallelism()
+}
+
+// How many processor threads the other programs keep busy: the share of
+// processor time that was not idle over BUSY_SAMPLE_MS, times the processor's
+// threads, rounded. Watched once per run, before WerZatSong starts any work of
+// its own.
+let busyThreadsSeen = null
+function busyThreads(){
+    if(busyThreadsSeen === null){
+        const times = () => cpus().reduce((sum, { times: { user, nice, sys, irq, idle } }) =>
+            ({ busy: sum.busy + user + nice + sys + irq, all: sum.all + user + nice + sys + irq + idle }), { busy: 0, all: 0 })
+        const before = times()
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, BUSY_SAMPLE_MS)
+        const after = times()
+        const all = after.all - before.all
+        busyThreadsSeen = all > 0 ? Math.round((after.busy - before.busy) / all * availableParallelism()) : 0
+    }
+    return busyThreadsSeen
+}
+
+// The processor threads a search without --threads or THREADS leaves to the
+// other programs: as many as they keep busy, and at least THREADS_LEFT_FREE.
+function threadsLeftFree(){
+    return Math.max(THREADS_LEFT_FREE, busyThreads())
+}
+
+// THREADS in .env when it is a whole number from 1 to threadsAllowed(),
+// otherwise the processor's threads but threadsLeftFree(), at least 1: the
+// threads a search asks for without --threads.
 function defaultThreads(setting){
-    const most = consts.MAX_CORES_ALLOWED
-    const fromEnv = wholeNumber(setting, 1, most)
-    return fromEnv.valid ? fromEnv.number : Math.min(most, availableParallelism())
+    const fromEnv = wholeNumber(setting, 1, threadsAllowed())
+    return fromEnv.valid ? fromEnv.number : Math.max(1, availableParallelism() - threadsLeftFree())
 }
 
 // The threads a search asks for, before fitThreadsToMemory: --threads,
-// otherwise THREADS in .env, otherwise the processor's threads. A THREADS
-// that cannot be used gets a warning when --threads does not take its place.
+// otherwise THREADS in .env, otherwise the processor's threads but those left
+// to the other programs (see defaultThreads), which a line then explains. A
+// THREADS that cannot be used gets a warning when --threads does not take its
+// place.
 function threadsAsked(env){
-    const most = consts.MAX_CORES_ALLOWED
+    const most = threadsAllowed()
     if(!isNaN(argv.threads) && argv.threads > 0)
         return Math.min(most, argv.threads)
     const fromEnv = wholeNumber(env.THREADS, 1, most)
     if(fromEnv.text && !fromEnv.valid)
         warning(t('env_number_invalid', { name: 'THREADS', value: fromEnv.text, min: 1, max: most, fallback: defaultThreads('') }), Mode.AUDFPRINT)
-    return defaultThreads(env.THREADS)
+    const threads = defaultThreads(env.THREADS)
+    if(!fromEnv.valid)
+        info(t('threads_left_free', { threads, total: most, left: most - threads, busy: busyThreads() }), Mode.AUDFPRINT)
+    return threads
+}
+
+// What one matching thread is counted for: MATCHER_BASE_BYTES, plus the
+// largest database file of the search, plus the file read ahead while it is
+// matched (as large, up to READ_AHEAD_MAX_BYTES), plus the query fingerprints
+// kept (up to QUERY_CACHE_BYTES). The files are the ones in temp/_pklzs.txt.
+function matcherPeakBytes(){
+    let largest = 0
+    for(const path of readFileSync(consts.PKLZS_FILE, 'utf8').split('\n')){
+        if(path === '')
+            continue
+        try { largest = Math.max(largest, statSync(path).size) }
+        catch {}
+    }
+    return MATCHER_BASE_BYTES + largest + Math.min(largest, READ_AHEAD_MAX_BYTES) + QUERY_CACHE_BYTES
 }
 
 function fitThreadsToMemory(threads, env){
@@ -2438,12 +3696,13 @@ function fitThreadsToMemory(threads, env){
         warning(t('env_number_invalid', { name: 'MEMORY_KEPT_FREE_GB', value: setting.text, min, max, fallback }), Mode.AUDFPRINT)
     const kept = setting.valid ? setting.number : fallback
     const free = availableMemoryBytes()
-    const fits = Math.floor((free - kept * 2 ** 30) / MATCHER_PEAK_BYTES)
+    const perThread = matcherPeakBytes()
+    const fits = Math.floor((free - kept * 2 ** 30) / perThread)
     if(fits >= threads)
         return threads
     const reduced = Math.max(1, fits)
     if(reduced < threads)
-        warning(t(fits < 1 ? 'threads_minimum_memory' : 'threads_reduced_memory', { free: gigabytes(free), perThread: gigabytes(MATCHER_PEAK_BYTES), kept, reduced, threads }), Mode.AUDFPRINT)
+        warning(t(fits < 1 ? 'threads_minimum_memory' : 'threads_reduced_memory', { free: gigabytes(free), perThread: gigabytes(perThread), kept, reduced, threads }), Mode.AUDFPRINT)
     return reduced
 }
 
@@ -2468,14 +3727,15 @@ function checkDiskSpace(){
 }
 
 // Between a minute and a day (the worker enforces the same range: longer
-// overflows Node's timers, which then fire at once). 0, no time limit, for a
-// search of .afpt and .afpk files alone without --shard-timeout: the time a
-// database file takes grows with the number of files searched, which such a
-// search does not limit (see loadSamples).
-function shardTimeoutSeconds(fingerprintsOnly = false){
-    const minutes = argv['shard-timeout']
+// overflows Node's timers, which then fire at once). 0, no time limit, without
+// --shard-timeout in a search of more than MAX_FILES_PER_SEARCH files or of
+// .afpt and .afpk files alone: the time a database file takes grows with the
+// number of files searched, which such a search does not limit (see
+// loadSamples).
+function shardTimeoutSeconds(unlimited = false){
+    const minutes = searchOption('shard-timeout')
     const typed = !isNaN(minutes) && minutes > 0
-    if(fingerprintsOnly && !typed)
+    if(unlimited && !typed)
         return 0
     const chosen = typed ? minutes : DEFAULT_SHARD_TIMEOUT
     return Math.round(60 * Math.min(Math.max(chosen, 1), 24 * 60))
@@ -2487,8 +3747,9 @@ function shardTimeoutSeconds(fingerprintsOnly = false){
  * The matching stage of a whole-database search takes hours. Before it starts,
  * temp/_run.json records the search (folder, shifts, each query fingerprint
  * with a hash of it, how many database files) and temp/_pklzs_all.txt the full
- * list of database files, while scripts/audfprint.js keeps temp/_checkpoint.json
- * with every file it has finished and the results so far. When the run is
+ * list of database files, while scripts/audfprint.js adds a line to
+ * temp/_checkpoint.ndjson for every file it finishes, with the length of
+ * temp/_results.ndjson after that file's matches. When the run is
  * stopped (a crash, a cancel), `--resume` searches only the files not
  * finished yet and then reports everything as a normal run would. A normal
  * start wipes temp/, so it always starts over.
@@ -2500,11 +3761,44 @@ function hashFileSync(path){
     return crypto.createHash('sha1').update(readFileSync(path)).digest('hex')
 }
 
-// The checkpoint's head (its version and the database files it finished),
-// without its results, which can be far bigger than a string can hold.
-function readCheckpointHead(){
-    try { return readObjectHead(CHECKPOINT_FILE, { entriesKey: 'results' }) }
-    catch { return null }
+// The checkpoint: a first line { "version": 3 }, then one line for each
+// database file finished, { fingerprint, error, ndjsonBytes }, ndjsonBytes
+// being the length of temp/_results.ndjson after that file's matches (see
+// scripts/audfprint.js). Lines are only added, so a stop can leave half a line
+// at the end: reading stops at the first line that is not whole, as the
+// worker's does. Returns null when there is no checkpoint, { version } alone
+// for another version (temp/_checkpoint.json is the one of 3.2.0 and
+// earlier), { unreadable: true } when the first line cannot be read, and
+// otherwise { version, done, ndjsonBytes }.
+const CHECKPOINT_VERSION = 3
+function readCheckpoint(){
+    if(!existsSync(CHECKPOINT_FILE))
+        return existsSync(OLD_CHECKPOINT_FILE) ? { version: 0 } : null
+    let bytes
+    try { bytes = readFileSync(CHECKPOINT_FILE) }
+    catch { return { unreadable: true } }
+    let end = bytes.indexOf(0x0a)
+    let head = null
+    try { head = end < 0 ? null : JSON.parse(bytes.toString('utf-8', 0, end)) }
+    catch { head = null }
+    if(!Number.isSafeInteger(head?.version))
+        return { unreadable: true }
+    if(head.version !== CHECKPOINT_VERSION)
+        return { version: head.version }
+    end += 1
+    const done = []
+    let ndjsonBytes = 0
+    for(let next = bytes.indexOf(0x0a, end); next >= 0; next = bytes.indexOf(0x0a, end)){
+        let entry = null
+        try { entry = JSON.parse(bytes.toString('utf-8', end, next)) }
+        catch { break }
+        if(typeof entry?.fingerprint !== 'string' || !Number.isSafeInteger(entry.ndjsonBytes) || entry.ndjsonBytes < ndjsonBytes)
+            break
+        done.push({ fingerprint: entry.fingerprint, error: typeof entry.error === 'string' ? entry.error : null })
+        ndjsonBytes = entry.ndjsonBytes
+        end = next + 1
+    }
+    return { version: CHECKPOINT_VERSION, done, ndjsonBytes }
 }
 
 function readJsonFile(path){
@@ -2524,7 +3818,7 @@ function noteUnfinishedSearch(){
     const state = readJsonFile(RUN_STATE_FILE)
     if(!state || state.finished)
         return
-    const done = readCheckpointHead()?.done?.length || 0
+    const done = readCheckpoint()?.done?.length || 0
     info(t('previous_search_unfinished', { startedAt: state.startedAt, done, total: state.total }), Mode.AUDFPRINT)
 }
 
@@ -2533,12 +3827,13 @@ function noteUnfinishedSearch(){
 // searches (fewer when resuming).
 // otherModes: { label, finished, done } when the other modes are searching at
 // the same time (see searchOtherModes in init), else null.
-// fingerprintsOnly: the search has .afpt and .afpk files and no songs (see
-// shardTimeoutSeconds).
+// fingerprintsOnly: the search has .afpt and .afpk files and no songs. It and
+// a search of more than MAX_FILES_PER_SEARCH files have no time limit per
+// database file by default (see shardTimeoutSeconds).
 async function runMatchingStage(env, { threads, queries, total, searching, resumeFrom = null, otherModes = null, fingerprintsOnly = false }){
     const matchStartedAt = Date.now()
     try {
-        await audfprint(env, threads, { timeoutSeconds: shardTimeoutSeconds(fingerprintsOnly), resumeFrom })
+        await audfprint(env, threads, { timeoutSeconds: shardTimeoutSeconds(fingerprintsOnly || queries.length > MAX_FILES_PER_SEARCH), resumeFrom })
     }
     catch(error){
         // When the matching stage came second, the other modes had finished
@@ -2561,12 +3856,11 @@ async function runMatchingStage(env, { threads, queries, total, searching, resum
     // Unsearched database files are reported first: a "no match found"
     // below means less when part of the database was never looked at.
     const failed = await reportFailedShards(env, total)
-    const summary = await createAudfprintLogs(env, queries, { failed, total })
+    const summary = await createAudfprintLogs(env, queries, { failed: failed.length, total, lines: failed })
     printAudfprintSummary(summary)
     // The search reached its end: every song has its answer, the database
     // files that failed being listed above.
-    for(const query of queries)
-        noteAnswer(query, Mode.AUDFPRINT)
+    noteAnswer(queries, Mode.AUDFPRINT)
     // Reported, so there is nothing left to resume.
     const state = readJsonFile(RUN_STATE_FILE)
     if(state)
@@ -2616,7 +3910,7 @@ function moveRule(words, commandModes, runningModes, folder){
  * stay.
  */
 function moveAnswered({ input, files, modes, folder }){
-    const ready = files.filter(name => readyToMove(name, answersFor(name), modes))
+    const ready = files.filter(name => readyToMove(name, answersFor(searchName(name)), modes))
     const kept = files.filter(name => !ready.includes(name) && existsSync(join(input, name)))
     const { folder: movedTo, moved, failed: notMoved } = moveSearched(input, ready, folder)
     for(const { name, as } of moved.filter(({ name, as }) => name !== as))
@@ -2635,7 +3929,7 @@ async function resumeSearch(env, moveChoice){
         exit(t('nothing_to_resume'), Mode.AUDFPRINT)
     if(state.finished)
         exit(t('nothing_to_resume_finished', { startedAt: state.startedAt }), Mode.AUDFPRINT)
-    for(const name of ['folder', 'shifts', 'trim', 'input'].filter(option => argv[option] !== undefined))
+    for(const name of ['folder', 'shifts', 'trim', 'input', 'no-song-limit'].filter(option => argv[option] !== undefined))
         warning(t('resume_option_ignored', { name }))
     if(['audiotag', 'musicbrainz', 'shazam'].some(mode => argv[mode]))
         info(t('resume_only_audfprint'))
@@ -2643,7 +3937,10 @@ async function resumeSearch(env, moveChoice){
     // takes its place. The answers the other modes gave before the stop
     // count: they do not search again.
     let move = null
-    if(moveChoice !== null && !state.search)
+    // --move-searched false: nothing is moved.
+    if(moveChoice === false)
+        move = null
+    else if(moveChoice !== null && !state.search)
         warning(t('resume_move_unknown'))
     else if(moveChoice !== null){
         const folder = prepareMoveFolder(state.search.input, moveChoice.folder)
@@ -2656,6 +3953,8 @@ async function resumeSearch(env, moveChoice){
     }
     for(const [name, modes] of Object.entries(readJsonFile(ANSWERS_FILE) || {}))
         answers.set(name, new Set(modes))
+    for(const [file, name] of Object.entries(state.search?.names || {}))
+        searchNames.set(file, name)
     // The other modes search while the matching stage runs, so a run stopped
     // part-way can have left some files unsearched by them.
     const unsearched = readJsonFile(OTHER_MODES_FILE)
@@ -2672,9 +3971,16 @@ async function resumeSearch(env, moveChoice){
     let all
     try { all = readFileSync(ALL_PKLZS_FILE, 'utf-8').split('\n').map(line => line.trim()).filter(Boolean) }
     catch { exit(t('resume_list_gone'), Mode.AUDFPRINT) }
-    const checkpoint = existsSync(CHECKPOINT_FILE) ? readCheckpointHead() : null
-    if(existsSync(CHECKPOINT_FILE) && !checkpoint)
+    const checkpoint = readCheckpoint()
+    if(checkpoint?.unreadable)
         exit(t('resume_checkpoint_unreadable'), Mode.AUDFPRINT)
+    if(checkpoint && checkpoint.version !== CHECKPOINT_VERSION)
+        exit(t('resume_checkpoint_old'), Mode.AUDFPRINT)
+    // The results file has to hold at least what the checkpoint names, or
+    // the files it lists as finished would be missing from the reports.
+    const resultsSize = existsSync(consts.RESULTS_FILE) ? statSync(consts.RESULTS_FILE).size : 0
+    if(checkpoint && resultsSize < checkpoint.ndjsonBytes)
+        exit(t('resume_from_failed', { file: CHECKPOINT_FILE, error: t('resume_results_shorter', { file: basename(consts.RESULTS_FILE), size: resultsSize, expected: checkpoint.ndjsonBytes }) }), Mode.AUDFPRINT)
     const done = new Set((checkpoint?.done || []).map(entry => entry.fingerprint))
     const remaining = all.filter(path => !done.has(path))
     info(t('resuming_search', { startedAt: state.startedAt, folder: state.folder, shifts: state.shifts, done: done.size, total: all.length, remaining: remaining.length }), Mode.AUDFPRINT)
@@ -2687,9 +3993,17 @@ async function resumeSearch(env, moveChoice){
     writeFileSync(consts.PKLZS_FILE, remaining.join('\n'))
     writeFileSync(consts.AFPTS_FILE, state.queries.map(query => query.path).join('\n'))
 
-    await checkTools(env, { workerNode: true, python: true, pythonModules: true, decoder: false, trimmer: false })
+    const tools = await checkTools(env, { workerNode: true, python: true, pythonModules: true, decoder: false, trimmer: false })
     const threads = fitThreadsToMemory(threadsAsked(env), env)
     checkDiskSpace()
+    settleWebhookStyle(env, state.queries.length)
+    startSummaryFiles({
+        modes: [Mode.AUDFPRINT],
+        audfprint: { parts: stateParts(state), pklzCount: all.length, shifts: state.shifts, trim: state.trim, threads },
+        tools,
+        resumed: { done: done.size, total: all.length, searching: remaining.length },
+        discord: Boolean(env.WEBHOOK_URL)
+    })
     info(t('using_threads', { count: threads }), Mode.AUDFPRINT)
     await runMatchingStage(env, {
         threads,
@@ -2700,6 +4014,59 @@ async function resumeSearch(env, moveChoice){
         fingerprintsOnly: state.fingerprintsOnly === true
     })
     return move ? { input: state.search.input, files: state.search.files, ...move } : null
+}
+
+// --analyze-only: the reports of the last Audfprint search written again
+// from temp/_results.ndjson, without searching, in this run's log style. The
+// search is left as it is, so one that stopped part-way can still be resumed.
+async function analyzeSearch(env){
+    const state = readJsonFile(RUN_STATE_FILE)
+    if(!state || state.version !== RUN_STATE_VERSION)
+        exit(t('nothing_to_analyze', { audfprint: Mode.AUDFPRINT }), Mode.AUDFPRINT)
+    if(!existsSync(consts.RESULTS_FILE))
+        exit(t('nothing_to_analyze_results', { audfprint: Mode.AUDFPRINT, file: basename(consts.RESULTS_FILE) }), Mode.AUDFPRINT)
+    for(const name of ['resume', 'folder', 'shifts', 'trim', 'input', 'threads', 'move-searched', 'no-song-limit'].filter(option => argv[option] !== undefined))
+        warning(t('analyze_option_ignored', { name }))
+    if(['audiotag', 'musicbrainz', 'shazam'].some(mode => argv[mode]))
+        info(t('analyze_only_audfprint', { audfprint: Mode.AUDFPRINT }))
+    const queries = Array.isArray(state.queries) ? state.queries : []
+    for(const query of queries){
+        const name = trimExtension(basename(query.path))
+        if(typeof query.name === 'string' && query.name !== `${name}.mp3`)
+            queryNames.set(name, query.name)
+    }
+    const total = Number(state.total) || 0
+    info(t('analyzing_search', { startedAt: state.startedAt, folder: state.folder }), Mode.AUDFPRINT)
+    let done = total
+    if(!state.finished){
+        const checkpoint = readCheckpoint()
+        done = checkpoint?.version === CHECKPOINT_VERSION ? checkpoint.done.length : 0
+        // What comes after the length the checkpoint names is from files
+        // still being matched at the stop: --resume cuts it off and searches
+        // those files again, so the reports leave it out too.
+        if(checkpoint?.version === CHECKPOINT_VERSION && statSync(consts.RESULTS_FILE).size > checkpoint.ndjsonBytes)
+            truncateSync(consts.RESULTS_FILE, checkpoint.ndjsonBytes)
+        warning(t('analyze_search_unfinished', { done, total }), Mode.AUDFPRINT)
+    }
+    settleWebhookStyle(env, queries.length)
+    startSummaryFiles({
+        modes: [Mode.AUDFPRINT],
+        audfprint: { parts: stateParts(state), pklzCount: total, shifts: state.shifts, trim: state.trim, threads: null },
+        analyzed: { done, total },
+        discord: Boolean(env.WEBHOOK_URL)
+    })
+    const failed = await reportFailedShards(env, total)
+    const summary = await createAudfprintLogs(env, queries.map(query => query.path), { failed: failed.length, total, lines: failed, done })
+    printAudfprintSummary(summary)
+}
+
+// The folders inside the database a stopped search went through (see
+// setupAudfprint), from its temp/_run.json.
+function stateParts(state){
+    if(Array.isArray(state.parts))
+        return state.parts.map(String)
+    const folder = String(state.folder ?? '')
+    return folder === '' || folder === consts.DATABASE_FOLDER ? [] : folder.split('/')
 }
 
 function reportWhereResultsAre(){
@@ -2715,8 +4082,11 @@ function reportWhereResultsAre(){
 
 async function init(){
     checkOptionValues()
-    let { duration, extension, folder, merge, shifts, threads, trim } = argv
-    const resuming = Boolean(argv.resume) && merge === undefined
+    const { merge } = argv
+    // --analyze-only goes before --resume: both keep the search in temp/, and
+    // the first only writes its reports.
+    const analyzing = Boolean(argv['analyze-only']) && merge === undefined
+    const resuming = Boolean(argv.resume) && merge === undefined && !analyzing
     // A word that is the name of an option, with one - (in any case, as the
     // options are) or none, was most likely meant as that option (after
     // --help, which shows options, such words never get here). Other words
@@ -2773,16 +4143,23 @@ async function init(){
         // typed twice, the last one that has a word.
         const updateWord = [].concat(argv.update ?? []).map(String).filter(word => word.trim() !== '').pop() ?? ''
         const updateWords = [updateWord, repository].filter(word => word !== null && word !== '').join(' ')
-        const done = job === 'update' ? await require('./scripts/update').runUpdate({ noPrompt: Boolean(argv[RUN_OPTIONS.prompt]), word: updateWords })
+        const done = job === 'update' ? await require('./scripts/update').runUpdate({ noPrompt: onOrOff(RUN_OPTIONS.prompt, 'NO_PROMPT'), word: updateWords })
             : job === 'check' ? await runCheck({ splitCommand })
             : listDatabaseFolders()
         process.exitCode = done ? 0 : 1
         return
     }
     info(t('welcome_message', { version: PROGRAM_VERSION }))
+    readSearchSettings()
+    let duration = searchOption('duration')
+    let extension = searchOption('extension')
+    let shifts = searchOption('shifts')
+    let threads
+    const folder = searchOption('folder')
+    const trim = searchOption('trim')
     // A folder given with --input is never made: a typo would make an empty one.
-    // --merge and --resume search no songs, so they leave it alone.
-    const searchingSongs = merge === undefined && !resuming
+    // --merge, --resume and --analyze-only search no songs, so they leave it alone.
+    const searchingSongs = merge === undefined && !resuming && !analyzing
     inputFolder = (searchingSongs ? inputFolderOf(argv) : null) ?? consts.INPUT_FOLDER
     if(argv.input !== undefined && searchingSongs){
         if(inputFolderOf(argv) === null)
@@ -2805,21 +4182,22 @@ async function init(){
         if(!isFolder(inputFolder))
             exit(t('input_setting_not_folder', { folder: inputFolder }))
     }
-    // --move-searched: its words, then its folder, which is made now (see
-    // prepareMoveFolder). With --resume, the folder goes by the input folder
-    // of the stopped search (see resumeSearch).
-    // The words as typed: a folder in quotes is one of them, spaces and all.
-    const moveChoice = argv['move-searched'] !== undefined && merge === undefined ? moveWords(typedMoveWords(typedWords.values, argv['move-searched'])) : null
-    for(const { word, given } of moveChoice?.meant || [])
+    // --move-searched or MOVE_SEARCHED: its words, then its folder, which is
+    // made now (see prepareMoveFolder). With --resume, the folder goes by the
+    // input folder of the stopped search (see resumeSearch), and only a
+    // --move-searched typed now takes the place of the stopped search's own.
+    const moveChoice = merge === undefined && !analyzing ? moveChoiceOf({ fromSetting: !resuming }) : null
+    const moveTyped = moveChoice || null
+    for(const { word, given } of moveTyped?.meant || [])
         warning(t('move_word_meant', { word, given }))
-    if(moveChoice?.inside.length > 0)
-        warning(t('move_word_inside', { words: moveChoice.inside.join(', '), folder: moveChoice.folder }))
-    if(moveChoice?.twice.length > 0)
-        warning(t('move_word_twice', { words: moveChoice.twice.join(', '), folder: moveChoice.folder }))
-    const moveFolder = moveChoice !== null && searchingSongs ? prepareMoveFolder(inputFolder, moveChoice.folder) : null
+    if(moveTyped?.inside.length > 0)
+        warning(t('move_word_inside', { words: moveTyped.inside.join(', '), folder: moveTyped.folder }))
+    if(moveTyped?.twice.length > 0)
+        warning(t('move_word_twice', { words: moveTyped.twice.join(', '), folder: moveTyped.folder }))
+    const moveFolder = moveTyped !== null && searchingSongs ? prepareMoveFolder(inputFolder, moveTyped.folder) : null
     // Before anything touches temp/, precomputed/ or processed/: setupFolders()
     // wipes them, which destroys a run already in progress.
-    const lock = runLock.acquire(merge !== undefined ? 'werzatsong.js --merge' : (resuming ? 'werzatsong.js --resume' : 'werzatsong.js'))
+    const lock = runLock.acquire(merge !== undefined ? 'werzatsong.js --merge' : analyzing ? 'werzatsong.js --analyze-only' : resuming ? 'werzatsong.js --resume' : 'werzatsong.js')
     if(!lock.acquired){
         console.error(`[${t('tag_busy')}]: ${t('busy_message', { holder: runLock.describe(lock.holder) })}`)
         process.exit(BUSY_EXIT_CODE)
@@ -2827,9 +4205,9 @@ async function init(){
     process.on('exit', lock.release)
     if(lock.inherited)
         info(t('running_under_inherited_lock'))
-    if(!resuming && merge === undefined)
+    if(!resuming && !analyzing && merge === undefined)
         noteUnfinishedSearch()
-    setupFolders({ keepSearchState: resuming })
+    setupFolders({ keepSearchState: resuming || analyzing })
     const env = fetchEnvironment()
 
     // Standalone database-maintenance mode: merge and exit. Runs before any
@@ -2839,15 +4217,13 @@ async function init(){
         return
     }
 
-    // --resume only goes on with Audfprint. Only what this run needs is asked
-    // for, and nothing with --no-prompt.
-    let modes = resuming ? [Mode.AUDFPRINT] : parseModes()
+    // --resume and --analyze-only only go on with Audfprint. Only what this
+    // run needs is asked for, and nothing with --no-prompt.
+    let modes = resuming || analyzing ? [Mode.AUDFPRINT] : parseModes()
     // The modes of the command, before any is left out: --move-searched waits
     // for those it names even when they cannot run (see moveModes).
     const commandModes = [...modes]
-    const noDiscord = noDiscordChoice(argv[RUN_OPTIONS.discord])
-    if(noDiscord === undefined)
-        exit(t('no_discord_unknown_value', { value: String(argv[RUN_OPTIONS.discord]).trim(), values: NO_DISCORD_VALUES.join(', ') }), 'discord')
+    const noDiscord = noDiscordOf()
     // A webhook link that cannot be used, after --webhook-link or in .env,
     // gets a warning and nothing is posted, as with --no-discord (see
     // planSetup). With --no-discord alone nothing is posted, so neither is
@@ -2890,7 +4266,7 @@ async function init(){
         env,
         modes,
         noDiscord,
-        noPrompt: Boolean(argv[RUN_OPTIONS.prompt]),
+        noPrompt: onOrOff(RUN_OPTIONS.prompt, 'NO_PROMPT'),
         webhookLink: linkChoice.link,
         badLink: Boolean(linkChoice.problem),
         given: WEBHOOK_OPTIONS.filter(option => argv[option] !== undefined)
@@ -2900,6 +4276,15 @@ async function init(){
     modes = modes.filter(mode => !setup.skippedModes.includes(mode))
     if(modes.length === 0)
         exit(t('no_modes_left'))
+    if(modes.includes(Mode.AUDFPRINT)){
+        logStyle = wordChoice('log', 'LOG_STYLE', LOG_STYLES, LOG_STYLES[0])
+        summaryOrder = wordChoice('summary-order', 'SUMMARY_ORDER', SUMMARY_ORDERS, SUMMARY_ORDERS[0])
+        webhookStyle = wordChoice('webhook-style', 'WEBHOOK_STYLE', WEBHOOK_STYLES, null, t('webhook_style_by_count', { limit: MAX_FILES_PER_SEARCH }))
+        ladderChoice()
+    }
+    else
+        for(const option of ['log', 'summary-order', 'webhook-style', 'ladder'].filter(option => argv[option] !== undefined))
+            warning(t('option_unused_audfprint', { option: `--${option}`, audfprint: Mode.AUDFPRINT }))
     if(setup.discordOff){
         env.WEBHOOK_URL = ''
         info(t({ option: 'discord_off', link: 'discord_link_unusable', env: 'discord_link_unusable', missing: 'discord_skipped' }[setup.discordOff]), 'discord')
@@ -2931,6 +4316,11 @@ async function init(){
         keptPosts = setup.keptPosts
         if(keptPosts)
             info(t(`discord_keep_${keptPosts}`), 'discord')
+    }
+    if(analyzing){
+        await analyzeSearch(env)
+        reportWhereResultsAre()
+        return
     }
     if(resuming){
         const move = await resumeSearch(env, moveChoice)
@@ -2979,7 +4369,7 @@ async function init(){
             info(t('many_pklz_files_hint', { count: pklzCount }), Mode.AUDFPRINT)
     }
 
-    const { audioFiles, precomputedFiles, originals, fingerprintsOnly } = loadSamples(modes)
+    const { audioFiles, precomputedFiles, originals, fingerprintsOnly } = loadSamples(modes, moveFolder)
     const trimming = !isNaN(Number(trim)) && trim > 0
     const audfprintMode = modes.includes(Mode.AUDFPRINT)
     const tools = await checkTools(env, {
@@ -3012,6 +4402,14 @@ async function init(){
     if(audfprintMode)
         threads = fitThreadsToMemory(threads, env)
     checkDiskSpace()
+    if(audfprintMode)
+        settleWebhookStyle(env, audioFiles.length + precomputedFiles.length)
+    startSummaryFiles({
+        modes,
+        audfprint: audfprintMode ? { parts: searched.parts, pklzCount, shifts, trim, threads } : null,
+        tools,
+        discord: Boolean(env.WEBHOOK_URL)
+    })
     const prepStartedAt = Date.now()
     const { afpts, songs } = await generateFiles(env, trim, shifts, modes, audioFiles, precomputedFiles, recipe)
     if(audioFiles.length > 0)
@@ -3095,14 +4493,16 @@ async function init(){
             version: RUN_STATE_VERSION,
             startedAt: new Date().toLocaleString('sv-SE'),
             folder: searched.shown,
+            parts: searched.parts,
             shifts,
+            trim: Number(trim) > 0 ? Number(trim) : 0,
             total: pklzCount,
             queries: afpts.map(path => ({ path, sha1: hashFileSync(path), name: queryName(trimExtension(basename(path))) })),
             // For --move-searched after --resume: the files of the search,
             // and what this one waits for.
-            search: { input: inputFolder, modes: commandModes, running: modes, files: originals },
+            search: { input: inputFolder, modes: commandModes, running: modes, files: originals, names: Object.fromEntries(searchNames) },
             move: moveModesChosen ? { modes: moveModesChosen, folder: moveFolder } : null,
-            // --resume keeps its time limit: none for .afpt and .afpk files alone.
+            // --resume keeps its time limit (see shardTimeoutSeconds).
             fingerprintsOnly,
             finished: false
         })
@@ -3141,4 +4541,4 @@ init().catch(error => {
     // bare stack and exits, and nothing says which phase failed.
     console.error(`[${t('tag_error')}]: ${t('stopped_unexpectedly', { error: error?.stack || error })}`)
     process.exit(1)
-})
+})

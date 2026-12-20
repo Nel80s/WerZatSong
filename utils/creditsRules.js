@@ -277,8 +277,9 @@ const FAMILIES = [
     { test: tokens => tokens.length === 2 && tokens[0] === 'channels' && isNumber(tokens[1]), fingerprinters: ['Sonolux'], suggesters: [] },
     // Fingerprinted by some random account.
     { test: (tokens, name) => /^(?:cuculo48due-aniello salatiello #|ildiscollezionista #|mmasimo-massimiliano bruno)/i.test(name), fingerprinters: ['some random account'], suggesters: [], alone: true },
-    // Fingerprinted and suggested by some random account.
-    { test: tokens => tokens[0] === 'misc' && tokens[1] === 'italian' && /^pklzs?$/.test(tokens[2] || ''), fingerprinters: ['some random account'], suggesters: ['some random account'] },
+    // Fingerprinted by some random account and EierkuchenHD, suggested by
+    // some random account.
+    { test: tokens => tokens[0] === 'misc' && tokens[1] === 'italian' && /^pklzs?$/.test(tokens[2] || ''), fingerprinters: ['some random account', 'EierkuchenHD'], suggesters: ['some random account'] },
     // Packs whose names say nothing about who made them.
     { test: tokens => tokens[0] === 'hifidelitypotpourri' || (tokens[0] === 'hifidelity' && tokens[1] === 'potpourri'), fingerprinters: ['Rayzox57'], suggesters: [] },
     { test: tokens => tokens[0] === 'soundclick', fingerprinters: ['weezytweezy'], suggesters: [] },
@@ -296,6 +297,12 @@ const FAMILIES = [
     { test: tokens => tokens[0] === 'epidemicsound' || (tokens[0] === 'epidemic' && tokens[1] === 'sound'), fingerprinters: ['Mystic65'], suggesters: [] },
     { test: tokens => tokens[0] === 'muzie', fingerprinters: ['Mystic65'], suggesters: [] },
     { test: tokens => tokens[0] === 'purevolume', fingerprinters: ['wy'], suggesters: [] },
+    // Rayzox57's datasets on Hugging Face: "bandzone #001.pklz", "78rpm #001.pklz"
+    // and so on.
+    { test: tokens => (['bandzone', 'dogmazic', 'ektoplazm', 'electrobel', 'magnatune', 'musiclibru', 'myownmusic', 'songfight'].includes(tokens[0]) && numberedPart(tokens, 1)) || (tokens[0] === '78' && tokens[1] === 'rpm' && numberedPart(tokens, 2)), fingerprinters: ['Rayzox57'], suggesters: ['Rayzox57'] },
+    { test: tokens => tokens[0] === 'wuvtfm' && numberedPart(tokens, 1), fingerprinters: ['Rayzox57'], suggesters: [] },
+    // "ia-cd-uploads_0001.pklz", with any number of digits.
+    { test: tokens => tokens.slice(0, 3).join(' ') === 'ia cd uploads' && numberedPart(tokens, 3), fingerprinters: ['Rocket'], suggesters: ['Rocket'] },
     // Channels and sites.
     { test: tokens => tokens[0] === 'user' && tokens[1] === 'qlostwave', fingerprinters: ['EierkuchenHD'], suggesters: [] },
     { test: tokens => tokens.slice(0, 3).join(' ') === 'mic ueber deutschland', fingerprinters: ['EierkuchenHD'], suggesters: [] },
@@ -305,6 +312,8 @@ const FAMILIES = [
     { test: tokens => tokens[0] === 'alleluliaclan' || tokens[0] === 'alleluiaclan', fingerprinters: ['VoidGod'], suggesters: [] },
     { test: tokens => tokens[0] === 'musicanapolisaviano', fingerprinters: ['VoidGod'], suggesters: [] },
     { test: tokens => tokens[0] === 'sokvinyl', fingerprinters: ['EierkuchenHD'], suggesters: [] },
+    // rappers.in: "rappers-in-105.pklz", with any number of digits.
+    { test: tokens => tokens[0] === 'rappers' && tokens[1] === 'in' && numberedPart(tokens, 2), fingerprinters: ['EierkuchenHD'], suggesters: ['EierkuchenHD'] },
     // The WerZatDB server's own shards (backups/audiodb).
     { test: tokens => (tokens.length === 2 && tokens[0] === 'shard' && isNumber(tokens[1]) && Number(tokens[1]) <= 11) || (tokens.length === 1 && tokens[0] === 'refs'), fingerprinters: ['polymood'], suggesters: ['polymood'] }
 ]
@@ -353,11 +362,16 @@ const FOLDER_FAMILIES = [
     { test: tokens => tokens.join(' ') === '10 anni fa', fingerprinters: ['polymood'], suggesters: ['polymood'] }
 ]
 
-// tokens[at] is a part number from 1 to last, and after it there is at most
-// the "_1" the database adds to a copy.
+// tokens[at] is a number, and after it there is at most the "_1" the
+// database adds to a copy.
+function numberedPart(tokens, at){
+    return isNumber(tokens[at] || '') && tokens.length <= at + 2 && tokens.slice(at + 1).every(isNumber)
+}
+
+// The same, with a part number from 1 to last.
 function numbered(tokens, at, last){
     const part = Number(tokens[at])
-    return isNumber(tokens[at] || '') && part >= 1 && part <= last && tokens.length <= at + 2 && tokens.slice(at + 1).every(isNumber)
+    return numberedPart(tokens, at) && part >= 1 && part <= last
 }
 
 function familyOf(name){
@@ -1195,6 +1209,49 @@ function reverbFileRange(name){
     return match ? [Number(match[1]), Number(match[2])] : null
 }
 
+// "reverbnation-0090_3178549-3213995-7.pklz", "reverbnation-1129-1.pklz",
+// "reverb-nation-batch-3.pklz": a pklz of the sheet's ReverbNation tab.
+const isReverbPklz = name => /^reverb[-_ ]?nation/i.test(String(name ?? ''))
+
+// "/home/user/mp3s/3202660.mp3": the ReverbNation ID of the song (its file
+// name), or null when the name is not a number.
+function reverbSongId(path){
+    const match = /^(\d+)\.[a-z0-9]+$/i.exec(String(path ?? '').split(/[\\/]/).pop())
+    return match ? Number(match[1]) : null
+}
+
+// The rows of the ReverbNation tab -> id -> the rows whose MP3 ID range holds
+// that ID. A range includes its first ID and not its last ("3.15-3.20M" ends
+// where "3.20-3.25M" starts), unless no row starts there.
+function reverbRowsById(rows){
+    const ranges = rows
+        .filter(row => row.kind === 'reverbnation')
+        .map(row => ({ range: reverbRange(row.source), row }))
+        .filter(entry => entry.range && entry.range[0] <= entry.range[1])
+        .sort((a, b) => a.range[0] - b.range[0])
+    const widest = ranges.reduce((most, entry) => Math.max(most, entry.range[1] - entry.range[0]), 0)
+    return id => {
+        let low = 0
+        let high = ranges.length
+        while(low < high){
+            const middle = (low + high) >> 1
+            if(ranges[middle].range[0] <= id)
+                low = middle + 1
+            else
+                high = middle
+        }
+        const inside = []
+        const ending = []
+        for(let at = low - 1; at >= 0 && ranges[at].range[0] >= id - widest; at--){
+            if(id < ranges[at].range[1])
+                inside.unshift(ranges[at].row)
+            else if(id === ranges[at].range[1])
+                ending.unshift(ranges[at].row)
+        }
+        return inside.length > 0 ? inside : ending
+    }
+}
+
 /* ------------------------------------------------------------------------
  * Index
  * --------------------------------------------------------------------- */
@@ -1627,6 +1684,8 @@ const PATH_MAKERS = [
     { pattern: /^E:[\\/](?:lostwave|music)[\\/]/i, person: 'Nel' },
     { pattern: /^X:[\\/]WFMU[\\/]/i, person: 'polymood' },
     { pattern: /^C:[\\/]Users[\\/]Sam[\\/]/i, person: 'Rocket' },
+    { pattern: /^\/home\/tacsea\//i, person: 'AzureBlast' },
+    { pattern: /^\/home\/g7331nel\//i, person: 'Nel' },
     { pattern: /^F:[\\/]Fingerprints[\\/]/, person: 'SDB' },
     { pattern: /liberato[\s._-]*toscanelli/i, person: 'some random account', own: true },
     { pattern: /^C:[\\/]Fingerprints[\\/][^\\/]+-UC[\w-]{22}(?:_PART\d+)?[\\/]/, person: 'some random account' },
@@ -1771,7 +1830,10 @@ module.exports = {
     readSheetPaths,
     readTabs,
     readXlsx,
+    isReverbPklz,
     reverbRange,
+    reverbRowsById,
+    reverbSongId,
     SheetFileError,
     sharedNames,
     sheetMakersOf,
