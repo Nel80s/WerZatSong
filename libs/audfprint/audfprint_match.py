@@ -70,6 +70,17 @@ def locmax(vec, indices=False):
         return maxmask
 
 
+# LOCAL MODIFICATION (second-best alignment). Re-apply this if audfprint is
+# ever updated from upstream.
+def window_sums(vec, window):
+    """ Sum of vec over each run of 2 * window + 1 neighbouring bins, centred
+        on each bin in turn, bins outside vec counting as zero. """
+    csum = np.concatenate(([0], np.cumsum(vec, dtype=np.int64)))
+    index = np.arange(len(vec))
+    return (csum[np.minimum(len(vec), index + window + 1)]
+            - csum[np.maximum(0, index - window)])
+
+
 def keep_local_maxes(vec):
     """ Zero out values unless they are local maxima."""
     local_maxes = np.zeros(vec.shape)
@@ -267,7 +278,9 @@ class Matcher(object):
         """
         if self.find_time_range:
             return self._approx_match_counts_by_time(hits, ids, rawcounts)
-        results = np.zeros((len(ids), 7), np.int32)
+        # LOCAL MODIFICATION (second-best alignment): an eighth column, see
+        # below.
+        results = np.zeros((len(ids), 8), np.int32)
         if not hits.size:
             # No hits found, return empty results
             return results
@@ -318,6 +331,17 @@ class Matcher(object):
             # Only consider legit local maxima in bincounts.
             filtered_bincounts = keep_local_maxes(bincounts)
             found_this_id = 0
+            # LOCAL MODIFICATION (second-best alignment): each row also gets
+            # the hashes of the id's strongest other alignment, the largest
+            # window sum centred more than 2 * window + 2 skews from the
+            # row's mode, so the two windows share no skew and two skews lie
+            # between them. before[i] is the largest window sum centred at i
+            # or earlier, after[i] the largest centred at i or later. Re-apply
+            # this if audfprint is ever updated from upstream.
+            sums = window_sums(bincounts, self.window)
+            before = np.maximum.accumulate(sums)
+            after = np.maximum.accumulate(sums[::-1])[::-1]
+            clear = 2 * self.window + 2
             while still_looking:
                 mode = np.argmax(filtered_bincounts)
                 if filtered_bincounts[mode] <= self.threshcount:
@@ -326,8 +350,11 @@ class Matcher(object):
                     continue
                 count = np.sum(bincounts[max(0, mode - self.window):
                                          (mode + self.window + 1)])
+                second = max(
+                    before[mode - clear - 1] if mode > clear else 0,
+                    after[mode + clear + 1] if mode + clear + 1 < len(sums) else 0)
                 results[nresults, :] = [id, count, mode + mintime, rawcount,
-                                        urank, min_time, max_time]
+                                        urank, min_time, max_time, second]
                 nresults += 1
                 if nresults >= results.shape[0]:
                     results = np.vstack([results, np.zeros(results.shape,
@@ -515,8 +542,9 @@ class Matcher(object):
             else:
                 msgrslt.append(qrymsg + "\t")
         else:
-            for (tophitid, nhashaligned, aligntime, nhashraw, rank,
-                 min_time, max_time) in rslts:
+            for row in rslts:
+                (tophitid, nhashaligned, aligntime, nhashraw, rank,
+                 min_time, max_time) = row[:7]
                 # figure the number of raw and aligned matches for top hit
                 if self.verbose:
                     match_result = {
@@ -527,6 +555,10 @@ class Matcher(object):
                         "total_hashes": int(nhashraw),
                         "rank_position": f"#{int(rank)}"
                     }
+                    # LOCAL MODIFICATION (second-best alignment), see
+                    # _approx_match_counts().
+                    if len(row) >= 8:
+                        match_result["second_hashes"] = int(row[7])
                     msgrslt.append(json.dumps(match_result, ensure_ascii=False))
                 else:
                     msgrslt.append(qrymsg + "\t" + ht.names[tophitid])

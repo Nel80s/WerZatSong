@@ -70,7 +70,9 @@ const {
     folderKeyIn,
     folderName,
     agreedNames,
+    certainCredits,
     isNumberOnly,
+    isReverbPklz,
     isRootFolder,
     mergeRows,
     nameKey,
@@ -85,6 +87,8 @@ const {
     peopleWithCertainty,
     readSheetBuffer,
     readTabs,
+    reverbRowsById,
+    reverbSongId,
     sharedNames,
     sheetCredits,
     sheetMakersOf,
@@ -94,7 +98,7 @@ const {
 const consts = require('./consts')
 const { listPklz, partsInside } = require('./database')
 const { LANGUAGES, fill, stringsFile, t } = require('./i18n')
-const { info, success, warning } = require('./messages')
+const { warning } = require('./messages')
 const { creditFilesSay, scanDatabase } = require('./creditFiles')
 
 /*
@@ -264,10 +268,6 @@ function writeFileAtomic(path, text){
         catch { /* never written */ }
         throw error
     }
-}
-
-function writeMap(path, entries, comments){
-    writeCredits(path, { map: entries, comments })
 }
 
 /* ------------------------------------------------------------------------
@@ -1066,14 +1066,22 @@ function loadCredits({ shipped = SHIPPED_MAP, sheetMap = SHEET_MAP, overrides = 
     const creditFiles = scanDatabase(database && existsSync(database) ? database : null)
     for(const path of creditFiles.unreadable)
         warning(t('credits_file_unreadable', { file: path }))
-    return { map, index: indexMap(map), channels, trends: null, creditFiles }
+    // The ReverbNation rows, read the first time a ReverbNation pklz is
+    // looked up (see reverbCredit).
+    const reverbRows = () => {
+        const isReverb = row => row.kind === 'reverbnation'
+        return mergeRows(readRows(shipped).filter(isReverb), updates.rows.filter(isReverb)).rows
+    }
+    return { map, index: indexMap(map), channels, trends: null, creditFiles, reverbRows, reverbRowsAt: null }
 }
 
 /*
  * { pklzPath, pklzName, matchedFile } -> {
- *   found, fingerprinters: [who made it, as shown], suggesters: [names], how,
+ *   found, fingerprinters: [who made it, as shown], scrapers: [who scraped
+ *   the songs of a ReverbNation pklz], suggesters: [names], how,
  *   possibly: the fingerprinters are only a guess,
- *   from, suggestedFrom: where each comes from (SOURCES), null when unknown
+ *   from, scrapedFrom, suggestedFrom: where each comes from (SOURCES), null
+ *   when unknown
  * }
  */
 function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile = null }, shards = new Map()){
@@ -1096,13 +1104,16 @@ function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile =
         if(origins.length > 0){
             const found = origins.map(origin => resolveCredit(loaded, { pklzPath: origin, pklzName: basename(origin), matchedFile }, shards))
             const fingerprinters = sharedNames(found.map(credit => credit.fingerprinters))
+            const scrapers = sharedNames(found.map(credit => credit.scrapers))
             const suggesters = agreedNames(found.map(credit => credit.suggesters))
-            const any = fingerprinters.length > 0 || suggesters.length > 0
+            const any = fingerprinters.length > 0 || scrapers.length > 0 || suggesters.length > 0
             const one = list => list.length > 0 && list.every(source => source === list[0]) ? list[0] : null
             return {
-                found: any, fingerprinters, suggesters, how: any ? 'shard' : null,
+                found: any, fingerprinters, scrapers, suggesters, how: any ? 'shard' : null,
                 possibly: fingerprinters.length > 0 && found.some(credit => credit.possibly),
+                reverbnation: found.every(credit => credit.reverbnation),
                 from: fingerprinters.length > 0 ? one(found.map(credit => credit.from)) : null,
+                scrapedFrom: scrapers.length > 0 ? one(found.map(credit => credit.scrapedFrom)) : null,
                 suggestedFrom: suggesters.length > 0 ? one(found.map(credit => credit.suggestedFrom)) : null
             }
         }
@@ -1174,6 +1185,8 @@ function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile =
         }
     }
     const fromOverrides = Boolean(credit.own)
+    if(isReverbPklz(name))
+        return reverbCredit(loaded, { credit, pklzPath, name, matchedFile })
     const channel = channelOf(loaded.channels, matchedFile)
     if(channel){
         // The row of the song's own channel. Its claimers only narrow who is
@@ -1231,8 +1244,61 @@ function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile =
     }
     const found = shown.length > 0 || suggesters.length > 0
     return {
-        found, fingerprinters: shown, suggesters, how: found ? how : null, possibly: guess,
+        found, fingerprinters: shown, scrapers: [], suggesters, how: found ? how : null, possibly: guess,
+        reverbnation: false,
         from: shown.length > 0 ? from : null,
+        scrapedFrom: null,
+        suggestedFrom: suggesters.length > 0 ? suggestedFrom : null
+    }
+}
+
+/*
+ * A pklz of the sheet's ReverbNation tab. Its CLAIMED BY cells name who
+ * scraped the songs of an MP3 ID range, not who fingerprinted them, so:
+ *   fingerprinted by  the person the song's stored path belongs to (a line
+ *                     of credits-overrides.tsv or the package's credit file
+ *                     comes first);
+ *   scraped by        the CLAIMED BY of the row whose range holds the song's
+ *                     own ID (its file name, "3202660.mp3"), or, when the
+ *                     song is not named after its ID or no row holds it, the
+ *                     names all the rows of the pklz agree on;
+ *   suggested by      as for any pklz.
+ */
+function reverbCredit(loaded, { credit, pklzPath, name, matchedFile }){
+    if(!loaded.reverbRowsAt)
+        loaded.reverbRowsAt = reverbRowsById(loaded.reverbRows ? loaded.reverbRows() : [])
+    const id = reverbSongId(matchedFile)
+    const rows = id === null ? [] : loaded.reverbRowsAt(id)
+    const scrapers = rows.length > 0 ? certainCredits(rows).claimers : credit.own ? [] : [...credit.claimers]
+    let fingerprinters = []
+    let from = null
+    if(credit.own){
+        fingerprinters = credit.claimers.length > 0 ? [...credit.claimers] : [...credit.fingerprinters]
+        from = 'overrides'
+    }
+    else {
+        fingerprinters = [...new Set([...pathMakersOf(matchedFile, { own: true }), ...pathMakersOf(matchedFile)])]
+        from = fingerprinters.length > 0 ? 'path' : null
+    }
+    let suggesters = credit.suggesters
+    let suggestedFrom = credit.suggestedFrom || null
+    let how = fingerprinters.length > 0 ? (credit.own ? 'map' : 'path') : 'map'
+    const said = creditFilesSay(loaded.creditFiles, { pklzPath, pklzName: name })
+    if(said.fingerprinters){
+        fingerprinters = said.fingerprinters
+        from = 'file'
+        how = 'file'
+    }
+    if(said.suggesters){
+        suggesters = said.suggesters
+        suggestedFrom = 'file'
+    }
+    const found = fingerprinters.length > 0 || scrapers.length > 0 || suggesters.length > 0
+    return {
+        found, fingerprinters, scrapers, suggesters, how: found ? how : null, possibly: false,
+        reverbnation: true,
+        from: fingerprinters.length > 0 ? from : null,
+        scrapedFrom: scrapers.length > 0 ? 'sheet' : null,
         suggestedFrom: suggesters.length > 0 ? suggestedFrom : null
     }
 }
@@ -1271,6 +1337,12 @@ function oneLine(text){
 
 const MAX_SUGGESTERS_SHOWN = 2
 
+// Between the parts of a credits line: ' | ' on a line of its own (--log
+// verbose), '; ' at the end of a compact entry and in the credits column of
+// the tables, where | separates other things.
+const CREDIT_SEPARATOR = ' | '
+const CREDIT_SEPARATOR_COMPACT = '; '
+
 // A part of the line with where it comes from, when that is known.
 function withSource(part, source, texts = null){
     const text = key => texts ? texts[key] : t(key)
@@ -1279,34 +1351,46 @@ function withSource(part, source, texts = null){
     return fill(text('credits_source'), { part, source: text(`credits_source_${source}`) })
 }
 
-// What nobody is known for is left out of the line.
-function formatCreditLine(credit, { compact = false } = {}){
+// What a credits line says after "Credits:". What nobody is known for is
+// left out. short: more than MAX_SUGGESTERS_SHOWN people who suggested the
+// source are "various users", for a Discord message.
+function creditDetails(credit, { short = false, separator = CREDIT_SEPARATOR } = {}){
     const names = list => list.map(oneLine).join(', ')
     const parts = []
     if(credit.found && credit.fingerprinters.length > 0)
         parts.push(withSource(t(credit.possibly ? 'credits_possibly_fingerprinted_by' : 'credits_fingerprinted_by', { names: names(credit.fingerprinters) }), credit.from))
+    if(credit.found && (credit.scrapers || []).length > 0)
+        parts.push(withSource(t('credits_scraped_by', { names: names(credit.scrapers) }), credit.scrapedFrom))
     if(credit.found && credit.suggesters.length > 0){
-        if(compact && credit.suggesters.length > MAX_SUGGESTERS_SHOWN)
+        if(short && credit.suggesters.length > MAX_SUGGESTERS_SHOWN)
             parts.push(withSource(t('credits_suggested_by', { names: t('credits_various_users') }), credit.suggestedFrom))
         else
             parts.push(withSource(t('credits_suggested_by', { names: names(credit.suggesters) }), credit.suggestedFrom))
     }
-    return t('credits_line', { details: parts.length > 0 ? parts.join(' | ') : t('credits_not_found') })
+    return parts.length > 0 ? parts.join(separator) : t('credits_not_found')
+}
+
+function formatCreditLine(credit, options = {}){
+    return t('credits_line', { details: creditDetails(credit, options) })
 }
 
 // The credits line as the result files' legend shows it.
 function creditLineExample(){
     const who = t('credits_placeholder_who')
     const part = key => fill(t('credits_source'), { part: t(key, { names: who }), source: t('credits_placeholder_source') })
-    return t('credits_line', { details: [part('credits_fingerprinted_by'), part('credits_suggested_by')].join(' | ') })
+    return t('credits_line', { details: [part('credits_fingerprinted_by'), part('credits_suggested_by')].join(CREDIT_SEPARATOR) })
 }
 
 /*
  * Filling in the credits nobody knew in result files already written.
  *
- * A result entry is three lines: the match (with the pklz name), the matched
- * song and its path, then "Credits: fingerprinted by X | suggested by Y",
- * either part left out when nobody is known for it. Only what is missing (or
+ * A result entry is three lines with --log verbose: the match (with the pklz
+ * name), the matched song and its path, then "Credits: fingerprinted by X |
+ * suggested by Y", either part left out when nobody is known for it. With
+ * --log compact it is one line, "[LABEL] [numbers | pklz]: name | path |
+ * Credits: fingerprinted by X; suggested by Y", and the tables of a search
+ * (!summary_high_matches, !summary_low_matches) have the part after
+ * "Credits:" in their last column. Only what is missing (or
  * says "unknown user", as older result files do), or a whole "no credits
  * known for this pklz", is filled in, and a "possibly fingerprinted by"
  * becomes a plain "fingerprinted by" once somebody is known for sure. A name
@@ -1358,6 +1442,7 @@ function creditTexts(){
             fingerprinted: templateRegex(strings.credits_fingerprinted_by),
             possibly: templateRegex(strings.credits_possibly_fingerprinted_by),
             suggested: templateRegex(strings.credits_suggested_by),
+            scraped: typeof strings.credits_scraped_by === 'string' ? templateRegex(strings.credits_scraped_by) : () => null,
             entry: templateRegex(strings.format_match_entry),
             // " (sheet)" and the other source endings of this language.
             sources: typeof strings.credits_source !== 'string' ? [] : [...SOURCES]
@@ -1370,41 +1455,64 @@ function creditTexts(){
 
 // A credits line in one of the languages: what it says, or null. A part
 // nobody is known for is null; possibly: the fingerprinters are a guess.
-function readCreditLine(line){
+// separator: between its parts (see CREDIT_SEPARATOR).
+function readCreditLine(line, separator = CREDIT_SEPARATOR){
     for(const language of creditTexts()){
         const found = language.line(line)
         if(!found)
             continue
-        const { texts } = language
-        const read = { language, fingerprinters: null, suggesters: null, possibly: false, from: null, suggestedFrom: null }
-        if(found.details === texts.credits_not_found)
-            return read
-        // Filled in with the names, like an unknown user.
-        const names = text => text === texts.credits_unknown_user || text === texts.credits_various_users ? null : text
-        const parts = found.details.split(' | ')
-        let understood = parts.length <= 2
-        for(const [i, written] of parts.entries()){
-            const ending = language.sources.find(({ ending }) => ending.trim() !== '' && written.endsWith(ending))
-            const part = ending ? written.slice(0, -ending.ending.length) : written
-            const fingerprinted = i === 0 ? language.fingerprinted(part) : null
-            const guessed = i === 0 && !fingerprinted ? language.possibly(part) : null
-            const suggested = fingerprinted || guessed ? null : language.suggested(part)
-            if(fingerprinted || guessed){
-                read.fingerprinters = names((fingerprinted || guessed).names)
-                read.possibly = Boolean(guessed) && read.fingerprinters !== null
-                read.from = ending?.source || null
-            }
-            else if(suggested){
-                read.suggesters = names(suggested.names)
-                read.suggestedFrom = ending?.source || null
-            }
-            else
-                understood = false
-        }
-        if(understood)
+        const read = readDetails(language, found.details, separator)
+        if(read)
             return read
     }
     return null
+}
+
+// What comes after "Credits:" in the credits column of a table, in one of
+// the languages: as readCreditLine.
+function readCreditDetails(details, separator = CREDIT_SEPARATOR_COMPACT){
+    for(const language of creditTexts()){
+        const read = readDetails(language, details, separator)
+        if(read)
+            return read
+    }
+    return null
+}
+
+// What the part of a credits line after "Credits:" says in language, or null.
+function readDetails(language, details, separator){
+    const { texts } = language
+    const read = { language, fingerprinters: null, scrapers: null, suggesters: null, possibly: false, from: null, scrapedFrom: null, suggestedFrom: null }
+    if(details === texts.credits_not_found)
+        return read
+    // Filled in with the names, like an unknown user.
+    const names = text => text === texts.credits_unknown_user || text === texts.credits_various_users ? null : text
+    const parts = details.split(separator)
+    let understood = parts.length <= 3
+    for(const [i, written] of parts.entries()){
+        const ending = language.sources.find(({ ending }) => ending.trim() !== '' && written.endsWith(ending))
+        const part = ending ? written.slice(0, -ending.ending.length) : written
+        const fingerprinted = i === 0 ? language.fingerprinted(part) : null
+        const guessed = i === 0 && !fingerprinted ? language.possibly(part) : null
+        const scraped = fingerprinted || guessed ? null : language.scraped(part)
+        const suggested = fingerprinted || guessed || scraped ? null : language.suggested(part)
+        if(fingerprinted || guessed){
+            read.fingerprinters = names((fingerprinted || guessed).names)
+            read.possibly = Boolean(guessed) && read.fingerprinters !== null
+            read.from = ending?.source || null
+        }
+        else if(scraped){
+            read.scrapers = names(scraped.names)
+            read.scrapedFrom = ending?.source || null
+        }
+        else if(suggested){
+            read.suggesters = names(suggested.names)
+            read.suggestedFrom = ending?.source || null
+        }
+        else
+            understood = false
+    }
+    return understood ? read : null
 }
 
 // "Song.mp3 (files/@channel/Song.mp3)" -> the path in the brackets.
@@ -1431,51 +1539,173 @@ function pklzOf(line){
 }
 
 /*
- * One result file's text with its unknown credits filled in.
- * lookup({ pklzName, matchedFile }) -> { found, fingerprinters, suggesters }
- * Returns { text, checked, filled }.
+ * A compact entry (see formatMatchEntry in werzatsong.js), alone or after
+ * "<song> -> " in the strongest-first list of !summary:
+ *   [LABEL] [aligned/raw | cons% | xhits | #rank | offset s | pklz]: name | path | Credits: ...
+ * Returns { pklzName, matchedFile, credits, before } or null: credits is
+ * what the credits say (see readCreditLine), null when the entry has none,
+ * and before the entry up to them. matchedFile is null when the name is not
+ * the last part of the path.
+ */
+const COMPACT_ENTRY = /^(?:.* -> )?\[[^\]]+\] \[\d+\/\d+ \| -?[\d.]+% \| x\d+ \| #-?[\d.]+ \| -?[\d.]+s \| (.+?)\]: (.+)$/
+function readCompactEntry(line){
+    const found = COMPACT_ENTRY.exec(line)
+    if(!found)
+        return null
+    const [, pklzName, rest] = found
+    const restAt = line.length - rest.length
+    const bars = []
+    for(let at = rest.indexOf(' | '); at !== -1; at = rest.indexOf(' | ', at + 1))
+        bars.push(at)
+    let credits = null
+    let end = rest.length
+    for(const at of [...bars].reverse()){
+        credits = readCreditLine(rest.slice(at + 3), CREDIT_SEPARATOR_COMPACT)
+        if(credits){
+            end = at
+            break
+        }
+    }
+    const match = rest.slice(0, end)
+    let matchedFile = null
+    for(const at of bars.filter(at => at < end)){
+        const file = match.slice(at + 3)
+        if(file.split(/[\\/]/).pop() === match.slice(0, at)){
+            matchedFile = file
+            break
+        }
+    }
+    return { pklzName, matchedFile, credits, before: line.slice(0, restAt + end) }
+}
+
+// The rows of a table of a search (!summary_high_matches, !summary_low_matches):
+// null when text is not one, otherwise { columns, rows }, each row its cells.
+const TABLE_COLUMNS = ['matched_file', 'source_pklz', 'credits']
+function readTable(lines){
+    const columns = String(lines[0] ?? '').replace(/^﻿/, '').split('\t')
+    if(!TABLE_COLUMNS.every(column => columns.includes(column)))
+        return null
+    return { columns, rows: lines.slice(1).map(line => line.split('\t')) }
+}
+// A text cell as written (see tsvText in werzatsong.js): an apostrophe before
+// = + - or @.
+const tableText = cell => String(cell ?? '').replace(/^'(?=[=+\-@])/, '')
+const tableCell = text => /^[=+\-@]/.test(text) ? `'${text}` : text
+
+/*
+ * old, what a credits line says (see readCreditLine), with what nobody knew
+ * there filled in from lookup({ pklzName, matchedFile }) -> { found,
+ * fingerprinters, scrapers, suggesters, possibly, from, scrapedFrom,
+ * suggestedFrom }: the part after "Credits:", in old's language, or null when
+ * nothing changes.
+ */
+function filledDetails(old, pklzName, matchedFile, lookup, separator){
+    const sure = old.fingerprinters !== null && !old.possibly
+    if(sure && old.suggesters !== null)
+        return null
+    const credit = lookup({ pklzName, matchedFile })
+    const { texts } = old.language
+    const known = list => credit.found && list && list.length > 0 ? list.map(name => String(name).replace(/\s+/g, ' ').trim()).join(', ') : null
+    let fingerprinters = old.fingerprinters
+    let possibly = old.possibly
+    const now = known(credit.fingerprinters)
+    // Unknown: whatever is known now. A guess: only somebody known for sure.
+    if(!sure && now !== null && (old.fingerprinters === null || !credit.possibly)){
+        fingerprinters = now
+        possibly = Boolean(credit.possibly)
+    }
+    const scrapers = old.scrapers === null && typeof texts.credits_scraped_by === 'string' ? known(credit.scrapers) : old.scrapers
+    const suggesters = old.suggesters === null ? known(credit.suggesters) : old.suggesters
+    if(fingerprinters === old.fingerprinters && possibly === old.possibly && scrapers === old.scrapers && suggesters === old.suggesters)
+        return null
+    const parts = []
+    const newMakers = fingerprinters !== old.fingerprinters || possibly !== old.possibly
+    if(fingerprinters !== null)
+        parts.push(withSource(fill(possibly ? texts.credits_possibly_fingerprinted_by : texts.credits_fingerprinted_by, { names: fingerprinters }), newMakers ? credit.from : old.from, texts))
+    if(scrapers !== null)
+        parts.push(withSource(fill(texts.credits_scraped_by, { names: scrapers }), scrapers !== old.scrapers ? credit.scrapedFrom : old.scrapedFrom, texts))
+    if(suggesters !== null)
+        parts.push(withSource(fill(texts.credits_suggested_by, { names: suggesters }), suggesters !== old.suggesters ? credit.suggestedFrom : old.suggestedFrom, texts))
+    return parts.length > 0 ? parts.join(separator) : texts.credits_not_found
+}
+
+/*
+ * One result file's text with its unknown credits filled in: the file of a
+ * song, !summary, or one of the tables, in either layout. lookup: see
+ * filledDetails. Returns { text, checked, filled }.
  */
 function fillCredits(text, lookup){
     const newline = text.includes('\r\n') ? '\r\n' : '\n'
     const lines = text.split(/\r?\n/)
     let checked = 0
     let filled = 0
-    for(let i = 2; i < lines.length; i++){
-        const old = readCreditLine(lines[i])
+    const table = readTable(lines)
+    if(table){
+        const at = name => table.columns.indexOf(name)
+        table.rows.forEach((cells, index) => {
+            const old = cells.length > at('credits') ? readCreditDetails(tableText(cells[at('credits')])) : null
+            if(!old)
+                return
+            checked += 1
+            const pklzName = tableText(cells[at('source_pklz')])
+            const details = pklzName ? filledDetails(old, pklzName, tableText(cells[at('matched_file')]), lookup, CREDIT_SEPARATOR_COMPACT) : null
+            if(details === null)
+                return
+            cells[at('credits')] = tableCell(details)
+            lines[index + 1] = cells.join('\t')
+            filled += 1
+        })
+        return { text: lines.join(newline), checked, filled }
+    }
+    for(let i = 0; i < lines.length; i++){
+        const compact = readCompactEntry(lines[i])
+        if(compact){
+            if(!compact.credits)
+                continue
+            checked += 1
+            const details = filledDetails(compact.credits, compact.pklzName, compact.matchedFile, lookup, CREDIT_SEPARATOR_COMPACT)
+            if(details === null)
+                continue
+            lines[i] = `${compact.before} | ${fill(compact.credits.language.texts.credits_line, { details })}`
+            filled += 1
+            continue
+        }
+        const old = i >= 2 ? readCreditLine(lines[i]) : null
         if(!old)
             continue
         checked += 1
-        const sure = old.fingerprinters !== null && !old.possibly
-        if(sure && old.suggesters !== null)
-            continue
         const pklzName = pklzOf(lines[i - 2])
-        const matchedFile = matchedFileOf(lines[i - 1])
         if(!pklzName)
             continue
-        const credit = lookup({ pklzName, matchedFile })
-        const { texts } = old.language
-        const known = list => credit.found && list && list.length > 0 ? list.map(name => String(name).replace(/\s+/g, ' ').trim()).join(', ') : null
-        let fingerprinters = old.fingerprinters
-        let possibly = old.possibly
-        const now = known(credit.fingerprinters)
-        // Unknown: whatever is known now. A guess: only somebody known for sure.
-        if(!sure && now !== null && (old.fingerprinters === null || !credit.possibly)){
-            fingerprinters = now
-            possibly = Boolean(credit.possibly)
-        }
-        const suggesters = old.suggesters === null ? known(credit.suggesters) : old.suggesters
-        if(fingerprinters === old.fingerprinters && possibly === old.possibly && suggesters === old.suggesters)
+        const details = filledDetails(old, pklzName, matchedFileOf(lines[i - 1]), lookup, CREDIT_SEPARATOR)
+        if(details === null)
             continue
-        const parts = []
-        const newMakers = fingerprinters !== old.fingerprinters || possibly !== old.possibly
-        if(fingerprinters !== null)
-            parts.push(withSource(fill(possibly ? texts.credits_possibly_fingerprinted_by : texts.credits_fingerprinted_by, { names: fingerprinters }), newMakers ? credit.from : old.from, texts))
-        if(suggesters !== null)
-            parts.push(withSource(fill(texts.credits_suggested_by, { names: suggesters }), suggesters !== old.suggesters ? credit.suggestedFrom : old.suggestedFrom, texts))
-        lines[i] = fill(texts.credits_line, { details: parts.length > 0 ? parts.join(' | ') : texts.credits_not_found })
+        lines[i] = fill(old.language.texts.credits_line, { details })
         filled += 1
     }
     return { text: lines.join(newline), checked, filled }
+}
+
+// The matches of a result file, in either layout, or of a table of a search:
+// [{ pklzName, matchedFile }].
+function matchesOf(text){
+    const lines = String(text).split(/\r?\n/)
+    const table = readTable(lines)
+    if(table){
+        const at = name => table.columns.indexOf(name)
+        return table.rows
+            .map(cells => ({ pklzName: tableText(cells[at('source_pklz')]), matchedFile: tableText(cells[at('matched_file')]) }))
+            .filter(({ pklzName, matchedFile }) => pklzName && matchedFile)
+    }
+    const found = []
+    lines.forEach((line, i) => {
+        const compact = readCompactEntry(line)
+        const pklzName = compact ? compact.pklzName : pklzOf(line)
+        const matchedFile = compact ? compact.matchedFile : matchedFileOf(lines[i + 1] || '')
+        if(pklzName && matchedFile)
+            found.push({ pklzName, matchedFile })
+    })
+    return found
 }
 
 function resultFiles(folder){
@@ -1533,6 +1763,8 @@ function fillLogCredits(folder, lookup){
 
 module.exports = {
     applySheet,
+    CREDIT_SEPARATOR_COMPACT,
+    creditDetails,
     creditLineExample,
     CREDITS_SHEET,
     creditsLookup,
@@ -1556,14 +1788,13 @@ module.exports = {
     learnTrends,
     lineFromSheet,
     loadCredits,
+    matchesOf,
     MAP_COMMENTS,
-    matchedFileOf,
     mergeEntry,
     mergeMaps,
     mergeSourcesFile,
     OVERRIDES,
     parseMap,
-    pklzOf,
     prepareCredits,
     readChannels,
     readCredits,
@@ -1583,6 +1814,5 @@ module.exports = {
     withSheet,
     writeCredits,
     writeFileAtomic,
-    writeMap,
     writeMergeSources
 }

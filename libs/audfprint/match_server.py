@@ -18,7 +18,7 @@ once per database file, because the queries do not change during a search.
 That holds for the first QUERY_CACHE_MAX_BYTES of them: a search of thousands
 of fingerprints reads the others again for each database file, so that a
 matcher stays within the memory werzatsong.js counts per thread
-(MATCHER_PEAK_BYTES). Each one is read with numpy in one go (_read_hashes_fast),
+(matcherPeakBytes). Each one is read with numpy in one go (_read_hashes_fast),
 which gives the same values as hashes_load() far sooner.
 
 Usage:
@@ -51,7 +51,7 @@ so nothing about a table changes. Files over PREFETCH_MAX_BYTES are left to
 the normal reader, which never holds a whole file: with one read ahead a
 matcher holds the table, the file it is inflating and the next file, and
 that has to stay within the memory werzatsong.js counts per thread
-(MATCHER_PEAK_BYTES).
+(matcherPeakBytes).
 
 LOCAL MODIFICATION (disk priority): DISK_PRIORITY=normal in .env
 makes this process read at normal I/O priority. It only matters on Windows,
@@ -91,8 +91,8 @@ if sys.platform == "win32":
 
 _read_hashes = audfprint_analyze.hashes_load
 _hashes_by_file = {}
-# The memory the kept query fingerprints may take in one matcher. 30 songs of
-# a few minutes take a few MB.
+# The memory the kept query fingerprints may take in one matcher, enough for
+# hundreds of songs of a few minutes.
 QUERY_CACHE_MAX_BYTES = 64 << 20
 _cached_bytes = 0
 _HASH_RECORD_BYTES = 8  # audfprint_analyze.HASH_FMT, '<2i': time and hash

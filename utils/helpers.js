@@ -104,12 +104,14 @@ function knownOption(name, names){
  * --audfprint and --move-searched. names: the long options of the command,
  * without the --; a name that is none of them stays as it was typed.
  * shortLetters: its one-letter options, so that -H and -L are -h and -l.
- * Only the name changes: what comes after an =, and every word that is not
- * an option name, such as a folder, stays as it was typed. Nothing after --
- * is an option. Changes args (an argv array) in place, from its third item
- * on.
+ * switches: the options of names that are on or off. A true or false after
+ * one of them, typed after a space or an =, is written in lower case, the
+ * only case in which it is read as the option's value (--Shazam FALSE is
+ * --shazam false). Every other word, such as a folder, stays as it was
+ * typed. Nothing after -- is an option. Changes args (an argv array) in
+ * place, from its third item on.
  */
-function normalizeOptionNames(args, names, shortLetters = SHORT_LETTERS){
+function normalizeOptionNames(args, names, shortLetters = SHORT_LETTERS, switches = []){
     const end = args.indexOf('--', 2)
     const shortOptions = new RegExp(`^-[${shortLetters}]+$`, 'i')
     for(let index = 2; index < (end === -1 ? args.length : end); index++){
@@ -118,7 +120,13 @@ function normalizeOptionNames(args, names, shortLetters = SHORT_LETTERS){
         const name = equals === -1 ? arg : arg.slice(0, equals)
         const rest = equals === -1 ? '' : arg.slice(equals)
         const known = /^--[^-]/.test(name) ? knownOption(name.slice(2), names) : null
-        if(known !== null)
+        const trueFalse = word => /^(true|false)$/i.test(word) ? word.toLowerCase() : word
+        if(known !== null && switches.includes(known)){
+            args[index] = `--${known}${rest === '' ? '' : `=${trueFalse(rest.slice(1))}`}`
+            if(rest === '' && index + 1 < (end === -1 ? args.length : end))
+                args[index + 1] = trueFalse(String(args[index + 1]))
+        }
+        else if(known !== null)
             args[index] = `--${known}${rest}`
         else if(shortLetters !== '' && shortOptions.test(name))
             args[index] = `${name.toLowerCase()}${rest}`
@@ -126,8 +134,8 @@ function normalizeOptionNames(args, names, shortLetters = SHORT_LETTERS){
 }
 
 // The options of werzatsong.js whose value can have spaces: a name, a folder,
-// a language, or API keys written "key1, key2".
-const SPACED_VALUES = ['--webhook-name', '--input', '--folder', '--move-searched', '--merge', '--language', '-l', '--audiotag-key', '--musicbrainz-key']
+// a language, API keys written "key1, key2", or ladders written "share, chance".
+const SPACED_VALUES = ['--webhook-name', '--input', '--folder', '--move-searched', '--merge', '--language', '-l', '--audiotag-key', '--musicbrainz-key', '--ladder']
 // The one-letter options of werzatsong.js: -h, -v, -u and -l.
 const SHORT_LETTERS = 'hvul'
 // The long options of werzatsong.js, without the --, for normalizeOptionNames:
@@ -140,9 +148,11 @@ const WERZATSONG_OPTIONS = [
     'musicbrainz-key', 'duration', 'extension',
     'audiotag-key', 'audiotag-seconds', 'audiotag-min-seconds', 'audiotag-cooldown-min', 'audiotag-cooldown-max', 'audiotag-pause-after', 'audiotag-pause-seconds',
     'shazam-max-windows', 'shazam-give-up-after',
-    'folder', 'threads', 'shifts', 'shard-timeout', 'resume',
+    'folder', 'threads', 'shifts', 'shard-timeout', 'no-song-limit', 'resume', 'log', 'summary-order', 'ladder', 'webhook-style', 'analyze-only',
     'merge', 'shard-files', 'max-dropped'
 ]
+// The options of WERZATSONG_OPTIONS that are on or off, for normalizeOptionNames.
+const WERZATSONG_SWITCHES = ['check', 'folders', 'audfprint', 'audiotag', 'musicbrainz', 'shazam', 'no-prompt', 'no-song-limit', 'resume', 'analyze-only']
 
 /*
  * Groups the words of a command before anything reads them. An option is a
@@ -212,4 +222,4 @@ function groupArguments(args = process.argv){
     return { values, dropped, help }
 }
 
-module.exports = { SPACED_VALUES, WERZATSONG_OPTIONS, appendLogLine, generateUnique, groupArguments, knownOption, maskKey, normalizeOptionNames, repairArguments, sleep, splitCommand, trimExtension }
+module.exports = { SPACED_VALUES, WERZATSONG_OPTIONS, WERZATSONG_SWITCHES, appendLogLine, generateUnique, groupArguments, knownOption, maskKey, normalizeOptionNames, repairArguments, sleep, splitCommand, trimExtension }

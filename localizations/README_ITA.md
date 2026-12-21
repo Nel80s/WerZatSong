@@ -73,6 +73,8 @@ WerZatSong funziona su Windows, macOS e Linux, in inglese, francese, italiano e 
   - [Log delle attività](#log-delle-attività)
   - [Le etichette di Audfprint](#le-etichette-di-audfprint)
   - [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)
+  - [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)
+  - [Audfprint su Discord](#audfprint-su-discord)
 - [Crediti dei PKLZ](#crediti-dei-pklz)
   - [Da dove viene ogni credito](#da-dove-viene-ogni-credito)
   - [File dei crediti](#file-dei-crediti)
@@ -84,6 +86,7 @@ WerZatSong funziona su Windows, macOS e Linux, in inglese, francese, italiano e 
 - [Tutte le opzioni](#tutte-le-opzioni)
   - [Scrivere le opzioni](#scrivere-le-opzioni)
   - [Riprendere una ricerca interrotta: `--resume`](#riprendere-una-ricerca-interrotta---resume)
+  - [Riscrivere i resoconti: `--analyze-only`](#riscrivere-i-resoconti---analyze-only)
   - [Unire i file del database: `--merge`](#unire-i-file-del-database---merge)
   - [Velocizzare Audfprint](#velocizzare-audfprint)
 - [Il file delle impostazioni (.env)](#il-file-delle-impostazioni-env)
@@ -278,7 +281,7 @@ La prima ricerca prepara WerZatSong. Digitare **uno** di questi comandi, a secon
 
 WerZatSong crea le cartelle di cui ha bisogno (`input`, `database`, `logs` e alcune cartelle di lavoro) e il suo [file delle impostazioni,](#il-file-delle-impostazioni-env) poi chiede quello che serve al comando. Per incollare, premere **Ctrl+V** o il tasto destro nel Prompt dei comandi, **Cmd+V** nel Terminale di macOS e **Ctrl+Maiusc+V** nella maggior parte dei terminali Linux.
 
-Se qualcosa di incollato non va bene, WerZatSong lo segnala e lo richiede, e indica l'opzione per farne a meno. Il webhook viene salvato solo dopo che ci è stato pubblicato un messaggio di benvenuto, e la chiave di Audiotag solo dopo che Audiotag l'ha accettata.
+Se qualcosa di incollato non va bene, WerZatSong lo segnala e lo richiede, e indica l'opzione per farne a meno.
 
 Poi WerZatSong si ferma, perché non c'è ancora niente da cercare: le cartelle `database` e `input` sono ancora vuote.
 
@@ -290,11 +293,11 @@ Poi WerZatSong si ferma, perché non c'è ancora niente da cercare: le cartelle 
 
 ### 5. Aggiungere il database dei PKLZ
 
-Serve solo per la modalità Audfprint. Scaricare le cartelle del database da [wzs.cosine.club](https://wzs.cosine.club) e metterle, così come sono, nella cartella `database` (i file al loro interno finiscono in `.pklz`). I file `._` che macOS lascia accanto a ogni file sulle unità formattate per Windows vengono ignorati.
+Serve solo per la modalità Audfprint. Scaricare le cartelle del database da [wzs.cosine.club](https://wzs.cosine.club) e metterle, così come sono, nella cartella `database` (i file al loro interno finiscono in `.pklz`).
 
 Il database completo occupa centinaia di gigabyte, e ogni ricerca con Audfprint lo legge per intero, quindi è molto più veloce su un SSD che su un disco esterno o più vecchio. Non serve scaricarlo tutto in una volta: per molte ricerche, pochi file PKLZ delle fonti giuste (lo stesso genere, gli stessi anni) funzionano altrettanto bene. Il nome di un file PKLZ di solito dice cosa contiene, e `--folder` cerca in una sola cartella del database.
 
-Per tenere il database da un'altra parte, come un altro disco, scrivere quella cartella come `DATABASE_FOLDER` in `.env` (ad esempio `DATABASE_FOLDER=D:\pklz`, `DATABASE_FOLDER=/Volumes/Drive/pklz` o `DATABASE_FOLDER=~/pklz`). Un `DATABASE_FOLDER` scritto in `utils/consts.js` vale ancora finché `.env` non ne ha uno.
+Per tenere il database da un'altra parte, come un altro disco, scrivere quella cartella come `DATABASE_FOLDER` in `.env` (ad esempio `DATABASE_FOLDER=D:\pklz`, `DATABASE_FOLDER=/Volumes/Drive/pklz` o `DATABASE_FOLDER=~/pklz`).
 
 ![Le cartelle del database dentro la cartella database](../images/database.png)
 
@@ -306,7 +309,11 @@ Per tenere il database da un'altra parte, come un altro disco, scrivere quella c
 
 1. **Mettere le canzoni nella cartella `input`:** fino a **30 file audio** per ricerca, in MP3, FLAC, WAV, M4A, AAC, OGG, Opus, WMA o AIFF. I file sotto i 5 secondi potrebbero non essere cercati bene, e i nomi semplici, senza simboli rari, funzionano meglio.
 
+   Vengono cercate anche le canzoni nelle cartelle dentro `input`, a qualsiasi profondità, tranne i file e le cartelle il cui nome inizia con un punto e le cartelle chiamate `searched`, dove `--move-searched` mette i file cercati.
+
    Audfprint accetta anche i file di fingerprint di audfprint stesso: i file `.afpt` così come sono, e i file di picchi `.afpk`, che prima vengono trasformati in `.afpt`. Solo Audfprint li cerca. Insieme alle canzoni contano negli stessi 30 file, mentre una ricerca di soli file `.afpt` e `.afpk` ne accetta un numero qualsiasi.
+
+   `--no-song-limit`, oppure `NO_SONG_LIMIT=true` nel file `.env` per ogni ricerca, toglie il limite in una ricerca con il solo Audfprint, per le canzoni e i file `.afpt` e `.afpk` insieme (vedere [Velocizzare Audfprint](#velocizzare-audfprint)).
 
    `--input <cartella>` cerca invece le canzoni di un'altra cartella, e `INPUT_FOLDER` in `.env` cambia la cartella di ogni ricerca senza questa opzione.
 
@@ -316,13 +323,11 @@ Per tenere il database da un'altra parte, come un altro disco, scrivere quella c
    node werzatsong.js --audfprint --audiotag --musicbrainz --shazam
    ```
 
-3. **Aspettare "Ricerca completata!"** Chiudere la finestra interrompe la ricerca. Le modalità online pubblicano appena trovano qualcosa, mentre Audfprint ci mette di più e pubblica alla fine.
+   Le modalità si possono anche impostare una volta per tutte nel [file delle impostazioni,](#il-file-delle-impostazioni-env) ad esempio `AUDFPRINT=true` e `SHAZAM=true`, e allora basta `node werzatsong.js` per avviarle. Una modalità digitata nel comando parte anche lei, e `--shazam false` lascia fuori Shazam da quella ricerca.
 
-   Nel terminale, ogni messaggio che riguarda una modalità ha il suo nome dopo il tipo di messaggio, come `[INFO] [SHAZAM]:`, così le modalità che lavorano insieme si distinguono. I messaggi su Discord che non riguardano una sola modalità, come quelli sulle impostazioni del webhook, hanno invece `[DISCORD]` in quel punto.
+3. **Aspettare "Ricerca completata!"** Le modalità online pubblicano appena trovano qualcosa, mentre Audfprint ci mette di più e pubblica alla fine.
 
 4. **Svuotare la cartella `input`** prima del gruppo successivo: WerZatSong lascia lì i file, e la ricerca successiva li cercherebbe di nuovo. `--move-searched` lo fa alla fine della ricerca (vedere [Spostare i file cercati](#spostare-i-file-cercati)).
-
-Le canzoni vengono cercate nel loro formato, qualunque sia, e i file restano come sono. I risultati e i messaggi su Discord riportano il nome di ogni file così com'è, come `canzone.flac`.
 
 > [!NOTE]
 > Su Windows, fare clic dentro la finestra del Prompt dei comandi mentre WerZatSong lavora lo mette in pausa finché c'è del testo selezionato: se sembra bloccato, premere **Esc.** Selezionare del testo nei terminali di macOS e Linux non lo mette in pausa.
@@ -344,7 +349,8 @@ node werzatsong.js --audfprint --shazam --move-searched with-shazam "D:/Lostwave
 node werzatsong.js --audfprint --audiotag --shazam --move-searched "D:/Lostwave/cercati" with-audiotag with-shazam
 ```
 
-- Senza una cartella, i file finiscono in una nuova cartella dentro `searched`, nella cartella di input, con lo stesso nome della cartella dei risultati della ricerca in `logs`. Una ricerca legge solo i file che stanno direttamente nella cartella di input, non le cartelle al suo interno, quindi la ricerca successiva lascia fuori i file in `searched`.
+- Senza una cartella, i file finiscono in una nuova cartella dentro `searched`, nella cartella di input, con lo stesso nome della cartella dei risultati della ricerca in `logs`.
+- I file mantengono le loro cartelle, e le cartelle che lo spostamento lascia vuote vengono eliminate.
 - Una cartella relativa parte dalla cartella in cui si digita il comando. Il nome della cartella si usa così come è scritto, maiuscole comprese.
 - Un file resta nella cartella di input quando una modalità che aspetta finisce con un errore su di esso, o si ferma prima di arrivarci. La fine della ricerca elenca i file che restano. Per Audfprint, la risposta arriva quando finisce, quindi un file del database che non riesce non trattiene i file.
 - `all`, e nessuna parola, aspettano solo le modalità che partono: una lasciata fuori all'inizio, come Audiotag senza chiave, non viene aspettata. Una modalità nominata con una parola `with-` viene aspettata anche in quel caso. Una parola `with-` per una modalità che non è nel comando riceve un avviso e viene ignorata.
@@ -353,6 +359,8 @@ node werzatsong.js --audfprint --audiotag --shazam --move-searched "D:/Lostwave/
 - Una parola `with-` in mezzo al nome della cartella fa parte del nome. Anche una parola sbagliata di un carattere, come `with-shazm`, `with_shazam` o `withshazam`, viene presa come parte della cartella. Entrambe ricevono un avviso.
 - Prima della ricerca, il terminale dice quali modalità i file aspettano e dove vanno. Un file già presente non viene mai sostituito: quello spostato riceve un numero, come `canzone (2).flac`. Una cartella che non si può creare o in cui non si può scrivere ferma WerZatSong prima che la ricerca parta.
 - Una ricerca che si ferma, per un blocco o per Ctrl+C, non sposta niente. [`--resume`](#riprendere-una-ricerca-interrotta---resume) sposta i file alla sua fine.
+
+`MOVE_SEARCHED` nel [file delle impostazioni](#il-file-delle-impostazioni-env) sposta i file di ogni ricerca senza `--move-searched`. `MOVE_SEARCHED=true` fa quello che fa `--move-searched` da solo, e qualsiasi altro valore contiene le sue parole e la sua cartella, come `MOVE_SEARCHED=with-shazam D:\Lostwave\searched`. Una cartella relativa lì parte dalla cartella di WerZatSong. `--move-searched false` non sposta niente in una sola ricerca.
 
 ### Lingue
 
@@ -371,7 +379,7 @@ Maiuscole e accenti non contano, quindi funziona anche `--language portugues`:
 node werzatsong.js --audfprint --language Italiano
 ```
 
-I messaggi nel terminale, `--help`, le domande della configurazione, i file dei risultati e i messaggi su Discord sono tutti in quella lingua. Per una lingua che WerZatSong non ha, compare un avviso in inglese e la ricerca continua in inglese. Anche `--language` senza niente dopo dà un avviso, e non cambia niente.
+Per una lingua che WerZatSong non ha, compare un avviso e la ricerca continua in inglese.
 
 Per usare una lingua ogni volta, scriverla nel [file delle impostazioni](#il-file-delle-impostazioni-env) come `LANGUAGE=Italiano` o `LANGUAGE=it`. `--language` decide comunque per il comando in cui compare.
 
@@ -386,9 +394,9 @@ A ogni avvio, WerZatSong chiede quello che gli manca:
 
 Due opzioni cambiano questo comportamento:
 
-- **`--no-discord`** non pubblica niente su Discord, anche se il `.env` ha un webhook, e non ne chiede uno. I risultati vengono salvati comunque in `logs`. Due parole pubblicano solo una parte dei messaggi, e serve il webhook: `--no-discord keep-match` pubblica solo i messaggi "corrispondenza trovata", e `--no-discord keep-nomatch` solo quelli "nessuna corrispondenza trovata". Con entrambe, l'avviso sui file del database che non si sono potuti cercare viene inviato comunque. `--no-discord all` equivale a `--no-discord` da solo.
+- **`--no-discord`** non pubblica niente su Discord, anche se il `.env` ha un webhook, e non ne chiede uno. I risultati vengono salvati comunque in `logs`. Due parole pubblicano solo una parte dei messaggi, e serve il webhook: `--no-discord keep-match` pubblica solo i messaggi "corrispondenza trovata", e `--no-discord keep-nomatch` solo quelli "nessuna corrispondenza trovata". Con entrambe, l'avviso sui file del database che non si sono potuti cercare viene inviato comunque. `--no-discord all` equivale a `--no-discord` da solo. `NO_DISCORD` nel `.env` fa lo stesso per ogni comando, con `true`, `keep-match` o `keep-nomatch`, e `--no-discord false` pubblica tutti i messaggi in un solo comando.
 
-- **`--no-prompt`** non si ferma mai a chiedere niente, per le ricerche che nessuno segue, come script o attività programmate. WerZatSong usa quello che c'è nel `.env`, e il webhook o le chiavi di `--webhook-link`, `--audiotag-key` e `--musicbrainz-key` quando il comando li ha. Senza webhook, non viene pubblicato niente su Discord, e WerZatSong lo dice all'avvio. Senza la chiave di Audiotag o di AcoustID, quella ricerca non parte e riceve un avviso, mentre le altre vanno avanti come sempre. Se non resta nessuna delle modalità scelte, WerZatSong si ferma.
+- **`--no-prompt`** non si ferma mai a chiedere niente, per le ricerche che nessuno segue, come script o attività programmate. WerZatSong usa quello che c'è nel `.env`, e il webhook o le chiavi di `--webhook-link`, `--audiotag-key` e `--musicbrainz-key` quando il comando li ha. Senza webhook, non viene pubblicato niente su Discord, e WerZatSong lo dice all'avvio. Senza la chiave di Audiotag o di AcoustID, quella ricerca non parte e riceve un avviso, mentre le altre vanno avanti come sempre. Se non resta nessuna delle modalità scelte, WerZatSong si ferma. `NO_PROMPT=true` nel `.env` fa lo stesso per ogni comando, e `--no-prompt false` chiede come sempre in un solo comando.
 
 Ad esempio, con un `.env` vuoto, questo comando fa partire Audfprint e Shazam, salta MusicBrainz e Audiotag e non pubblica niente su Discord:
 
@@ -424,8 +432,6 @@ node werzatsong.js --audiotag --musicbrainz --audiotag-key 0123456789abcdef01234
 ```
 
 - Ogni opzione accetta una chiave o più, separate da virgole, con o senza virgolette, controllate e usate come descritto in [Più chiavi API](#più-chiavi-api).
-- Un'opzione senza nessuna chiave dopo, o senza nessuna chiave nel suo valore, riceve un avviso e viene ignorata: la modalità usa le chiavi del `.env`, come senza l'opzione.
-- Un'opzione la cui modalità non è nel comando, come `--audiotag-key` senza `--audiotag`, riceve un avviso e viene ignorata.
 
 ### Webhook, nome e immagine
 
@@ -450,21 +456,11 @@ Discord mostra solo un'immagine in formato `.webp` il cui link inizia con `https
 1. Su [discord.com/developers/applications,](https://discord.com/developers/applications) creare un'applicazione con **New Application** e caricare l'immagine come sua **App Icon.**
 2. Fare clic destro sull'icona in quella pagina e copiare l'indirizzo dell'immagine (**Copia indirizzo immagine** o una voce simile, a seconda del browser).
 
-<details>
-<summary><b>Quando qualcosa non si può usare</b></summary>
-
-<br>
-
-- Un `--webhook-link` senza il link di un webhook di Discord dopo di sé riceve un avviso all'avvio, e non viene pubblicato niente, come con `--no-discord`. Il webhook del `.env` non viene usato al suo posto, così nessun messaggio va in un altro canale. Lo stesso vale per un `WEBHOOK_URL` nel `.env` che non è il link di un webhook di Discord, quando il comando non ha `--webhook-link`. Un `WEBHOOK_URL` vuoto o ancora `<your_webhook>`, come nel file delle impostazioni che WerZatSong crea, viene chiesto come sempre.
-- Un nome senza caratteri o con più di 80, e un link all'immagine che non segue la regola qui sopra o non porta a nessuna immagine sui server di Discord, ricevono un avviso all'avvio. Al loro posto si usa il successivo nell'ordine: quello del `.env`, poi quello di WerZatSong. Un link all'immagine che non si può controllare, perché quei server non rispondono, riceve un avviso e viene usato lo stesso. `--check` segnala quelli del `.env` quando il `.env` ha un webhook.
-- Un nome o un'immagine che Discord non accetta riceve un avviso con il motivo indicato da Discord. Il messaggio viene inviato di nuovo con il nome o l'immagine di WerZatSong, che restano fino alla fine della ricerca.
-- Con `--no-discord` da solo non viene pubblicato niente, quindi queste tre opzioni ricevono un avviso e vengono ignorate, compreso un `--webhook-link` che non si potrebbe usare. Lo stesso vale per `--webhook-name` e `--webhook-avatar` con `--no-prompt` e nessun webhook, o con un link del webhook che non si può usare. Con `--no-discord keep-match` o `keep-nomatch` funzionano come sempre.
-
-</details>
+Un `--webhook-link` che non è il link di un webhook di Discord riceve un avviso, e non viene pubblicato niente: il webhook del `.env` non viene usato al suo posto, così nessun messaggio va in un altro canale.
 
 ### La modalità Audiotag
 
-Audiotag conta sull'account i secondi di audio che riceve. Prima della prima canzone, il terminale mostra i crediti e i secondi gratuiti rimasti su ogni account, e per circa quante canzoni bastano i secondi gratuiti.
+Audiotag conta sull'account i secondi di audio che riceve.
 
 **Cosa viene inviato per ogni canzone**
 
@@ -494,7 +490,7 @@ Ogni impostazione va nel [file delle impostazioni](#il-file-delle-impostazioni-e
 
 **Errori**
 
-Le chiavi che non funzionano, o che Audiotag non accetta, vengono gestite come descritto in [Più chiavi API](#più-chiavi-api). Una canzone riceve un avviso, e la modalità passa alla successiva, quando Audiotag non riesce a leggerne il file oppure, con una sola chiave, quando il server è occupato o il risultato non arriva in tempo. Una canzone che finisce con un errore non riceve il messaggio "nessuna corrispondenza trovata" su Discord.
+Le chiavi che non funzionano, o che Audiotag non accetta, vengono gestite come descritto in [Più chiavi API](#più-chiavi-api). Una canzone che finisce con un errore non riceve il messaggio "nessuna corrispondenza trovata" su Discord.
 
 ### La modalità Shazam
 
@@ -507,7 +503,7 @@ Shazam può rispondere a una singola parte di una canzone con una corrispondenza
 | Quante parti di ogni canzone vanno al massimo a Shazam | Quante ne servono per coprire la canzone, al massimo 30 | `SHAZAM_MAX_WINDOWS` (da 1 a 100) |
 | Dopo quante parti senza alcuna corrispondenza la canzone viene presa per una che Shazam non conosce | Metà delle parti che coprono la canzone, arrotondata per eccesso, almeno 5 e al massimo 15 | `SHAZAM_GIVE_UP_AFTER` (da 1 a 100) |
 
-Le parti che coprono una canzone sono una per ogni 12 secondi, più una per un ultimo tratto più corto: 30 parti coprono 6 minuti. Sono distribuite in modo uniforme, quindi si sovrappongono quando la durata non è un multiplo di 12 secondi: per una canzone di 19 secondi, le parti sono i suoi primi 12 secondi e gli ultimi 12. Una canzone di 12 secondi o meno viene inviata intera, come una sola parte, e una canzone di più di 6 minuti riceve 30 parti con degli intervalli tra l'una e l'altra. Con i valori predefiniti:
+Le parti che coprono una canzone sono una per ogni 12 secondi, più una per un ultimo tratto più corto: 30 parti coprono 6 minuti. Sono distribuite in modo uniforme sulla canzone, quindi possono sovrapporsi: di una canzone di 19 secondi vengono inviati i primi 12 secondi e gli ultimi 12. Una canzone di 12 secondi o meno viene inviata intera, come una sola parte, e una canzone di più di 6 minuti riceve 30 parti con degli intervalli tra l'una e l'altra. Con i valori predefiniti:
 
 | Durata della canzone | Parti al massimo | Parti provate quando nessuna trova qualcosa |
 |---|---|---|
@@ -522,7 +518,7 @@ Le parti che coprono una canzone sono una per ogni 12 secondi, più una per un u
 
 **Attese tra una parte e l'altra**
 
-Shazam limita le richieste quando riceve più di poche parti ravvicinate. Quindi WerZatSong gli invia al massimo 3 parti in 60 secondi, ad almeno 2 secondi l'una dall'altra, contando le parti appena inviate, anche dalle ricerche precedenti, e lo dice prima di ogni attesa di più di 5 secondi. A questo ritmo, 15 parti richiedono almeno 4 minuti, e 30 parti almeno 9.
+Shazam limita le richieste quando riceve più di poche parti ravvicinate. Quindi WerZatSong gli invia al massimo 3 parti in 60 secondi, ad almeno 2 secondi l'una dall'altra, contando le parti appena inviate, anche dalle ricerche precedenti. A questo ritmo, 15 parti richiedono almeno 4 minuti, e 30 parti almeno 9.
 
 **Cambiare le impostazioni**
 
@@ -533,7 +529,7 @@ Ogni impostazione va nel [file delle impostazioni](#il-file-delle-impostazioni-e
 
 <br>
 
-Quando Shazam limita le richieste dal computer (HTTP 429), o non risponde entro 30 secondi, WerZatSong aspetta e chiede di nuovo la stessa parte, dopo pause di 60, 120 e 300 secondi, e lo dice prima di ogni pausa. Ogni limite allunga anche di 30 secondi i 60 del ritmo qui sopra, fino a 180, finché la ricerca non finisce. Se non riesce ancora dopo l'ultima pausa, la canzone resta senza risultato e la modalità Shazam si ferma, mentre le altre modalità vanno avanti.
+Quando Shazam limita le richieste dal computer (HTTP 429), o non risponde entro 30 secondi, WerZatSong aspetta e chiede di nuovo la stessa parte, dopo pause di 60, 120 e 300 secondi. Ogni limite allunga anche di 30 secondi i 60 del ritmo qui sopra, fino a 180, finché la ricerca non finisce. Se non riesce ancora dopo l'ultima pausa, la canzone resta senza risultato e la modalità Shazam si ferma, mentre le altre modalità vanno avanti.
 
 </details>
 
@@ -541,16 +537,19 @@ Quando Shazam limita le richieste dal computer (HTTP 429), o non risponde entro 
 
 ## Capire i risultati
 
-Per ogni canzone, ogni modalità pubblica un messaggio su Discord: quello che ha trovato, oppure "nessuna corrispondenza trovata". I risultati pubblicati su Discord sono i più affidabili, i meno soggetti a falsi positivi.
+Per ogni canzone, ogni modalità pubblica un messaggio su Discord: quello che ha trovato, oppure "nessuna corrispondenza trovata". In una ricerca di più di 30 file, Audfprint pubblica invece un solo messaggio per tutta la ricerca (vedere [Audfprint su Discord](#audfprint-su-discord)). I risultati pubblicati su Discord sono i più affidabili, i meno soggetti a falsi positivi.
 
-Ogni ricerca ha anche una sua cartella dentro `logs`, chiamata con la data e l'ora in cui è partita (ad esempio `logs/2026-11-25_14-03-51`), e alla fine il terminale indica dove si trova. Ogni modalità che trova qualcosa ci scrive un file di testo per canzone, falsi positivi compresi:
+Ogni ricerca ha anche una sua cartella dentro `logs`, chiamata con la data e l'ora in cui è partita (ad esempio `logs/2026-11-25_14-03-51`). Ogni modalità che trova qualcosa ci scrive un file di testo per canzone, falsi positivi compresi, e ogni ricerca scrive tre file per tutta la ricerca, chiamati con la stessa data e la stessa ora:
 
 | File | Cosa contiene |
 |---|---|
 | `<nome del file>.musicbrainz.txt` | Una riga per corrispondenza, con il punteggio e il link alla traccia su AcoustID |
 | `<nome del file>.audiotag.txt` | La corrispondenza così come la manda Audiotag |
 | `<nome del file>.shazam.txt` | La canzone trovata da Shazam |
-| `<nome del file>.audfprint.txt` | Tutti i candidati, prima quelli con più hash allineati, sotto una legenda che spiega ogni colonna |
+| `<nome del file>.audfprint.txt` | Tutti i candidati, prima quelli con più hash allineati (vedere [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)) |
+| `!summary_<data e ora>.txt` | Le corrispondenze di ogni modalità e una legenda delle colonne di Audfprint (vedere [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)) |
+| `!summary_high_matches_<data e ora>.txt` | Tutte le corrispondenze di Audfprint, in una tabella |
+| `!summary_low_matches_<data e ora>.txt` | Tutti i candidati al limite di Audfprint, in una tabella |
 
 ![Voci di un file dei risultati di Audfprint](../images/results.jpg)
 
@@ -571,8 +570,56 @@ Le modalità MusicBrainz, Audiotag e Shazam scrivono anche due log ciascuna nell
 | **MOLTO FORTE** | Quasi certamente la stessa registrazione | Sì |
 | **FORTE** | Molto probabilmente la stessa registrazione | Sì |
 | **PROBABILE** | Probabile, ma da ascoltare | Sì |
-| **AL LIMITE** | Da controllare a mano | No, solo nel file dei risultati |
-| **NON TROVATA** | Sotto ogni soglia, elencata per completezza | No, solo nel file dei risultati |
+| **AL LIMITE** | Da controllare a mano | No, va in `!summary_low_matches` |
+| **NON TROVATA** | Sotto ogni soglia, elencata per completezza | No, è solo nel file della canzone |
+
+Le prime tre etichette vengono da tre scale, ognuna un modo di giudicare una corrispondenza, e quando più di una ne dà una, conta la più alta:
+
+- **Per quota:** ogni gradino chiede un numero di hash allineati e una quota di quelli grezzi (cons%), e meno sono gli hash, più alta deve essere la quota. Sotto il 2% non conta niente.
+- **Per caso:** anche file non collegati allineano qualche hash, circa 3 + 0,35 × √grezzi. Più volte una corrispondenza supera quel numero, più è forte, ma una corrispondenza con pochi hash allineati non può avere le etichette più alte in questo modo.
+- **Per separazione:** una corrispondenza vera di solito si allinea in un solo punto, mentre una casuale si allinea più o meno altrettanto bene in diversi. Più hash allineati ha una corrispondenza rispetto al miglior altro punto della coppia, più è forte.
+
+Quello che non ottiene nessuna delle tre è AL LIMITE quando resta almeno 1,5 volte sopra il caso, o quando ha almeno 6 hash allineati che sono almeno la metà dei grezzi.
+
+`--ladder` sceglie le scale di un solo comando: `all`, oppure una o più tra `share`, `chance` e `separation` (scala A, B e C in `!summary`), ad esempio `--ladder share, separation`. `LADDER` nel file `.env` fa lo stesso per ogni ricerca. Una corrispondenza che solo una scala lasciata fuori etichetterebbe è AL LIMITE o NON TROVATA, secondo la regola qui sopra. `legacy` dà le etichette della versione 3.2.0: solo la scala per quota, e AL LIMITE per una corrispondenza che questa non etichetta ma che ha almeno 10 hash allineati al 2% o più, o almeno 65 sotto il 2%. Insieme a `chance` o `separation`, ad esempio `--ladder legacy, chance`, queste aggiungono le loro etichette, e a ciò che nessuna di esse etichetta si applica questa regola per AL LIMITE.
+
+<details>
+<summary><b>Le soglie esatte</b></summary>
+
+<br>
+
+Per quota, il primo gradino che una corrispondenza raggiunge le dà l'etichetta:
+
+| Hash allineati | cons% | Etichetta |
+|---|---|---|
+| 65 o più | 2 o più | MOLTO FORTE |
+| 45 o più | 2 o più | FORTE |
+| 40 o più | 3 o più | FORTE |
+| 25 o più | 5 o più | PROBABILE |
+| 20 o più | 6 o più | PROBABILE |
+| 17 o più | 7 o più | PROBABILE |
+| 15 o più | 8 o più | PROBABILE |
+| 13 o più | 10 o più | PROBABILE |
+
+Per caso, le volte sopra il caso sono allineati ÷ (3 + 0,35 × √grezzi), dove la parte tra parentesi non è mai più di grezzi né meno di 1:
+
+| Volte sopra il caso | Etichetta | Hash allineati che servono |
+|---|---|---|
+| 8 o più | MOLTO FORTE | 65 |
+| 4 o più | FORTE | 40 |
+| 2,5 o più | PROBABILE | 13 |
+
+Una corrispondenza con meno hash allineati di quelli che servono alla sua etichetta riceve l'etichetta più alta che raggiungono, e AL LIMITE sotto 13.
+
+Per separazione, lo scarto è il numero di hash allineati meno quelli del miglior altro punto della coppia, ad almeno 5 passi di tempo (circa 0,12 s) dalla corrispondenza:
+
+| Scarto | Etichetta |
+|---|---|
+| 14 o più | MOLTO FORTE |
+| 12 o più | FORTE |
+| 11 o più | PROBABILE |
+
+</details>
 
 ### Come si legge una voce di Audfprint
 
@@ -591,25 +638,71 @@ La prima riga descrive la corrispondenza:
 | **ETICHETTA** | Quanto è probabile la corrispondenza (vedere la tabella qui sopra). |
 | **allineati** | Gli hash corrispondenti che si allineano nel tempo. È la prova principale: più di 5 o 6 di solito indicano una corrispondenza vera. |
 | **grezzi** | Tutti gli hash che il file cercato e la corrispondenza hanno in comune, allineati o no. |
-| **cons%** | Allineati diviso grezzi. I file non collegati restano sotto l'1% circa, quindi anche pochi punti percentuali contano. |
+| **cons%** | Allineati diviso grezzi. I file non collegati arrivano a una quota alta solo quando i grezzi sono pochi, e le etichette ne tengono conto. |
 | **hits** | Quante volte i due file sono risultati allineati. |
 | **rank** | La posizione della corrispondenza nella prima classifica di Audfprint. È un'informazione utile, non una misura di affidabilità. |
-| **pklz di origine** | Il file PKLZ da cui viene la corrispondenza. |
+| **file pklz** | Il file PKLZ da cui viene la corrispondenza. |
 | **offset** | Dove il file cercato si allinea con la corrispondenza, in secondi. Un valore negativo vuol dire che il file cercato inizia prima. |
 
-La seconda riga è la canzone trovata, con il percorso che aveva quando è stato fatto il PKLZ, e la terza riga riporta i [crediti.](#crediti-dei-pklz) In ogni lingua, la legenda e le parole di ogni voce sono tradotte, ma i campi e il loro ordine restano gli stessi.
+La seconda riga è la canzone trovata, con il percorso che aveva quando è stato fatto il PKLZ, e la terza riga riporta i [crediti.](#crediti-dei-pklz)
+
+`--log compact`, oppure `LOG_STYLE=compact` nel `.env`, mette invece ogni voce su una sola riga, con gli stessi campi in forma più breve:
+
+```
+[MOLTO FORTE] [59/61 | 96.72% | x1 | #0 | 31.27s | example-pack-vol-12.pklz]: Some Song.mp3 | files/@channel/Some Song.mp3 | Crediti: fingerprint di Persona #1 (foglio); suggerito da Persona #2 (foglio)
+```
+
+L'impaginazione vale per i file delle canzoni, per `!summary` e per i messaggi su Discord. Con l'impaginazione compatta i file delle canzoni non hanno la legenda, e quella di `!summary` spiega la riga.
+
+### I file di tutta la ricerca
+
+`!summary` contiene, in questo ordine:
+
+1. Le impostazioni con cui è partita la ricerca, e le soglie delle etichette.
+2. Una legenda che spiega ogni colonna delle voci di Audfprint.
+3. Quello che hanno trovato le altre modalità, canzone per canzone.
+4. Le corrispondenze di Audfprint, MOLTO FORTE, FORTE o PROBABILE, ognuna con i suoi crediti.
+5. La copertura: i file del database che non si sono potuti cercare, le canzoni senza nessun candidato, e le canzoni che hanno candidati, ma nessuno MOLTO FORTE, FORTE o PROBABILE.
+
+`--summary-order`, oppure `SUMMARY_ORDER` nel `.env`, stabilisce l'ordine delle corrispondenze di Audfprint:
+
+| Ordine | Come vengono elencate le corrispondenze |
+|---|---|
+| `song` (predefinito) | Canzone per canzone, per nome, con le corrispondenze di ogni canzone sotto il suo nome |
+| `strongest` | Tutte in un solo elenco, prima quelle con più hash allineati, ognuna con il nome della sua canzone |
+
+Le due tabelle sono testo separato da tabulazioni, per Excel e gli altri programmi di fogli di calcolo: `!summary_high_matches` elenca tutte le corrispondenze, e `!summary_low_matches` tutti i candidati AL LIMITE, una riga ciascuno, con i crediti nell'ultima colonna. I loro numeri hanno la virgola decimale. Accanto all'etichetta, `ladder_a`, `ladder_b` e `ladder_c` mostrano l'etichetta che ogni scala dà da sola, anche per una scala lasciata fuori da `--ladder`.
+
+Tutte le corrispondenze e tutti i candidati al limite della ricerca sono in questi file, quindi i file delle canzoni di una ricerca grande si possono cancellare, una volta tenuti questi.
+
+Alla fine della ricerca, il terminale elenca le canzoni il cui miglior candidato è MOLTO FORTE o FORTE, poi conta le canzoni il cui miglior candidato è più debole e quelle senza nessun candidato.
+
+### Audfprint su Discord
+
+`--webhook-style`, oppure `WEBHOOK_STYLE` nel `.env`, stabilisce come i risultati di Audfprint arrivano su Discord:
+
+| Stile | Cosa viene pubblicato |
+|---|---|
+| `songs` | Un messaggio per ogni canzone: quello che Audfprint ha trovato, oppure "nessuna corrispondenza trovata" |
+| `summary` | Un solo messaggio alla fine della ricerca, con la migliore corrispondenza di ogni canzone e `!summary` in allegato |
+
+Senza nessuno dei due, una ricerca fino a 30 file usa `songs`, e una più grande `summary`. Le altre modalità pubblicano un messaggio per ogni canzone in tutti e due gli stili.
+
+Il messaggio `summary` dice quante canzoni hanno una corrispondenza, poi riporta la migliore corrispondenza di ognuna su due righe, prima quelle con più hash allineati, quante ne stanno nel messaggio. Un `!summary` di più di 8 MiB viene inviato in più parti, un messaggio ciascuna. Con `--no-discord keep-match` il messaggio viene inviato solo quando c'è una corrispondenza, e con `--no-discord keep-nomatch` solo quando non ce n'è nessuna.
 
 ---
 
 ## Crediti dei PKLZ
 
-I file PKLZ sono fatti da persone della community, e richiedono molto lavoro. Nemmeno trovare buone fonti da suggerire è semplice. La terza riga di ogni voce di Audfprint riporta i crediti:
+I file PKLZ sono fatti da persone della community, e richiedono molto lavoro. Nemmeno trovare buone fonti da suggerire è semplice. Ogni voce di Audfprint finisce con i crediti:
 
 - **fingerprint di** → chi ha fatto il file PKLZ: chi ha rivendicato la fonte sul [foglio Lostwave Fingerprints.](https://docs.google.com/spreadsheets/d/1JtbAJhd78Ji18LMKVmKrRbGEq_Q1zB7SrnIbCXrihxc/edit?usp=sharing) Quando una riga nomina più persone che hanno fatto ciascuna i propri file, ogni file riceve solo chi l'ha fatto. Quando il foglio non lo dice, può dirlo il nome del file o della sua cartella.
 
 - **forse fingerprint di** → solo un'ipotesi, usata quando non si sa niente di certo.
 
 - **suggerito da** → chi ha suggerito la fonte, quando il foglio lo dice con certezza.
+
+- **scraping di** → per un file PKLZ di ReverbNation, chi ha scaricato le sue canzoni da ReverbNation, al posto di *suggerito da*. Ogni riga ReverbNation del foglio nomina chi ha rivendicato un intervallo di ID di ReverbNation, e l'ID di una canzone è il nome del suo file, come `7002397.mp3`: i nomi li dà la riga il cui intervallo contiene l'ID, altrimenti la riga del file PKLZ. Chi ha fatto questi PKLZ si ricava dal percorso della canzone, che contiene la cartella di chi li ha fatti, invece che dal foglio.
 
 - **nessun credito noto per questo pklz** → niente dice chi ha fatto il file o chi ne ha suggerito la fonte.
 
@@ -638,7 +731,6 @@ Un pacchetto di file PKLZ può avere un file dei crediti, un piccolo file `.wzsc
 - Ogni file che elenca si trova anche dal suo checksum in qualunque punto della cartella `database`, quindi rinominare un file o spostare altrove il file dei crediti non cambia niente.
 - Quello che un file dei crediti non dice, come chi ha suggerito una fonte, viene comunque dal foglio quando il foglio lo dice con certezza.
 - Quando file dei crediti a più livelli della cartella `database` coprono lo stesso file PKLZ, viene prima quello più vicino al file.
-- Un file dei crediti che non si può leggere viene ignorato con un avviso.
 
 Per creare il file dei crediti di un pacchetto, scrivere `npm run credits:file -- <cartella> --fingerprinted-by <nome>`, e aggiungere `--suggested-by <nome>` per chi ha suggerito la fonte. Ne basta uno dei due, ed entrambi si possono ripetere per più persone.
 
@@ -650,7 +742,7 @@ Anche [**WZSC File Creator**](https://github.com/LostwaveItalia/WZSCFileCreator)
 
 I crediti arrivano insieme a WerZatSong, in `resources/credits/pklz-credits.tsv`. Quel file viene aggiornato con il foglio ogni ora, quindi aggiornando WerZatSong arrivano anche i crediti più recenti. Una ricerca non scarica mai niente, e quando mancano dei crediti WerZatSong lo dice alla fine.
 
-Per avere subito quello che dice il foglio, fare doppio clic su **`update-credits.cmd`** su Windows, oppure digitare **`sh update-credits.sh`** su macOS e Linux (`npm run credits:update` funziona ovunque). Legge il foglio, cerca per nome i file PKLZ della cartella `database` e completa i crediti mancanti nei file dei risultati già presenti in `logs`, in qualunque lingua siano scritti. I nomi già presenti non vengono mai cambiati, e se il foglio non è raggiungibile, lo dice e non cambia niente.
+Per avere subito quello che dice il foglio, fare doppio clic su **`update-credits.cmd`** su Windows, oppure digitare **`sh update-credits.sh`** su macOS e Linux (`npm run credits:update` funziona ovunque). Legge il foglio, cerca per nome i file PKLZ della cartella `database` e completa i crediti mancanti nei file dei risultati già presenti in `logs`, in qualunque lingua siano scritti. I nomi già presenti non vengono mai cambiati.
 
 `-- --save <file>` salva una copia del foglio, e `-- --logs <cartella>` o `-- --database <cartella>` usano altre cartelle (con i file dei crediti di quel database).
 
@@ -676,9 +768,9 @@ Per aggiungere crediti per tutti, compilare il foglio: le colonne claimed by, su
 
 Funzionano anche con `--language`.
 
-- **`.github/workflows/update-credits.yml`** → ogni ora, GitHub legge il foglio, lancia `npm run credits:build` e fa il commit di `resources/credits/pklz-credits.tsv` quando qualcosa è cambiato. Se il foglio non si può scaricare, il workflow finisce con un avviso e non cambia niente. Se il foglio nomina qualcun altro per molte fonti insieme, il workflow fallisce. Quando quelle modifiche sono giuste, avviare il workflow a mano dalla scheda **Actions** spuntando *force.*
+- **`.github/workflows/update-credits.yml`** → ogni ora, GitHub legge il foglio, lancia `npm run credits:build` e fa il commit di `resources/credits/pklz-credits.tsv` quando qualcosa è cambiato. Se il foglio nomina qualcun altro per molte fonti insieme, il workflow fallisce. Quando quelle modifiche sono giuste, avviare il workflow a mano dalla scheda **Actions** spuntando *force.*
 
-- **`npm run credits:build`** → lo stesso, a mano. Ricontrolla ogni file PKLZ del file dei crediti e non toglie mai niente. `-- --sheet <file o link>` legge una copia scaricata del foglio (`.xlsx`, la sua esportazione HTML o file `.csv`) o un altro link. `-- --fresh --list <file> --list <file>` ricostruisce il file da elenchi di file PKLZ (filetree delle cartelle del database o un percorso per riga, dal più recente), che devono includere il contenuto degli archivi in cui arrivano alcuni file, come i gruppi di Reverbnation. `--report <file>` scrive anche da dove viene ogni credito. Finisce con il codice di uscita 3 quando il foglio non si può scaricare.
+- **`npm run credits:build`** → lo stesso, a mano. Ricontrolla ogni file PKLZ del file dei crediti e non toglie mai niente. `-- --sheet <file o link>` legge una copia scaricata del foglio (`.xlsx`, la sua esportazione HTML o file `.csv`) o un altro link. `-- --fresh --list <file> --list <file>` ricostruisce il file da elenchi di file PKLZ (filetree delle cartelle del database o un percorso per riga, dal più recente), che devono includere il contenuto degli archivi in cui arrivano alcuni file, come i gruppi di ReverbNation. `--report <file>` scrive anche da dove viene ogni credito. Finisce con il codice di uscita 3 quando il foglio non si può scaricare.
 
 - **`npm run credits:report -- --database <cartella>`** → elenca i crediti che riceverebbe ogni file PKLZ di una cartella, compresi i file dei crediti che contiene, e come è stato trovato ciascuno. `--tree <file>` legge invece i nomi da un elenco, e `--logs <cartella>` passa in rassegna i file dei risultati già presenti.
 
@@ -707,31 +799,40 @@ Le opzioni vanno dopo `node werzatsong.js`.
 
 | Opzione | Cosa fa | Predefinito |
 |---|---|---|
-| `--audfprint`, `--audiotag`, `--musicbrainz`, `--shazam` | Scelgono le modalità (almeno una). | |
-| `--trim <secondi>` | Usa solo la prima parte di ogni canzone, ad esempio `--trim 60`, tagliata dal file senza codificarla di nuovo. Le registrazioni lunghe si cercano più in fretta. | la canzone intera |
+| `--audfprint` | Cerca con la modalità Audfprint. Una ricerca ha bisogno di almeno una delle quattro modalità. | `AUDFPRINT` nel file `.env`, altrimenti non usata |
+| `--audiotag` | Cerca con la modalità Audiotag. | `AUDIOTAG` nel file `.env`, altrimenti non usata |
+| `--musicbrainz` | Cerca con la modalità MusicBrainz. | `MUSICBRAINZ` nel file `.env`, altrimenti non usata |
+| `--shazam` | Cerca con la modalità Shazam. | `SHAZAM` nel file `.env`, altrimenti non usata |
+| `--trim <secondi>` | Usa solo la prima parte di ogni canzone, ad esempio `--trim 60`, tagliata dal file senza codificarla di nuovo. Le registrazioni lunghe si cercano più in fretta. `--trim 0` usa la canzone intera. | `TRIM` nel file `.env`, altrimenti la canzone intera |
 | `--input <cartella>` | Cerca le canzoni di un'altra cartella, ad esempio `--input "D:/registrazioni"` o `--input ~/Musica/sconosciute`. Un percorso relativo parte dalla cartella in cui si scrive il comando. | `INPUT_FOLDER` nel file `.env`, altrimenti `input` |
-| `--move-searched [parole] [cartella]` | Alla fine della ricerca, sposta i file che hanno ricevuto una risposta dalle modalità scelte con `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` o `with-shazam`, in quella cartella oppure in una nuova cartella dentro `searched` nella cartella di input (vedere [Spostare i file cercati](#spostare-i-file-cercati)). | i file aspettano Audfprint, oppure ogni modalità quando il comando non ha `--audfprint` |
+| `--move-searched [parole] [cartella]` | Alla fine della ricerca, sposta i file che hanno ricevuto una risposta dalle modalità scelte con `all`, `with-audfprint`, `with-audiotag`, `with-musicbrainz` o `with-shazam`, in quella cartella oppure in una nuova cartella dentro `searched` nella cartella di input (vedere [Spostare i file cercati](#spostare-i-file-cercati)). | `MOVE_SEARCHED` nel file `.env`, altrimenti nessun file viene spostato |
 | `--language <lingua>`, `-l` | La lingua di tutto quello che WerZatSong mostra e scrive (vedere [Lingue](#lingue)). | `LANGUAGE` nel file `.env`, altrimenti inglese |
-| `--no-prompt` | Non si ferma mai a chiedere niente. | |
+| `--no-prompt` | Non si ferma mai a chiedere niente, in una ricerca o in un aggiornamento (vedere [Senza webhook o senza una chiave API](#senza-webhook-o-senza-una-chiave-api)). | `NO_PROMPT` nel file `.env`, altrimenti chiede quello che manca |
 | `--check` | Controlla la configurazione (vedere [Primo avvio](#4-primo-avvio)). | |
 | `--update [parola]`, `-u` | Aggiorna WerZatSong. `from-fork`, `force` e `from-fork-force` cambiano da dove e cosa conta, e dopo le due parole del fork si può scrivere un altro fork (vedere [Aggiornare WerZatSong](#aggiornare-werzatsong)). | la versione più recente |
 | **Discord** | | |
-| `--no-discord [all \| keep-match \| keep-nomatch]` | Non pubblica niente su Discord, o, se specificato, solo alcuni messaggi (vedere [Senza webhook o senza una chiave API](#senza-webhook-o-senza-una-chiave-api)). | |
+| `--no-discord [all \| keep-match \| keep-nomatch]` | Non pubblica niente su Discord, o, se specificato, solo alcuni messaggi (vedere [Senza webhook o senza una chiave API](#senza-webhook-o-senza-una-chiave-api)). | `NO_DISCORD` nel file `.env`, altrimenti vengono pubblicati tutti i messaggi |
 | `--webhook-link <link>` | Pubblica con questo webhook i messaggi su Discord di questo comando, e non viene salvato (vedere [Webhook, nome e immagine](#webhook-nome-e-immagine)). | `WEBHOOK_URL` nel file `.env` |
 | `--webhook-name <nome>` | Il nome con cui vengono pubblicati i messaggi su Discord di questo comando, da 1 a 80 caratteri. | `WEBHOOK_NAME` nel file `.env`, altrimenti WerZatSong |
 | `--webhook-avatar <link>` | L'immagine accanto ai messaggi su Discord di questo comando, come link a un'immagine sui server di Discord. | `WEBHOOK_AVATAR` nel file `.env`, altrimenti quella di WerZatSong |
+| `--webhook-style <stile>` | Come i risultati di Audfprint arrivano su Discord: `songs` o `summary` (vedere [Audfprint su Discord](#audfprint-su-discord)). | `WEBHOOK_STYLE` nel file `.env`, altrimenti `songs` fino a 30 file e `summary` oltre |
 | **Audfprint** | | |
 | `--folders` | Elenca le cartelle del database accettate da `--folder`, ognuna con il numero di file PKLZ che la sua ricerca esamina. | |
-| `--folder <cartella>` | Cerca solo in una cartella dentro `database`, ad esempio `--folder "indie-rock"`. Il percorso si scrive a partire dalla cartella `database` (`--folder "generi/indie-rock"`, con `/` o `\`), oppure basta il nome quando una sola cartella lo ha. Maiuscole e minuscole non contano. | tutto il database |
-| `--threads <numero>` | Quanti file del database vengono cercati contemporaneamente (al massimo 16, e meno quando la memoria scarseggia: vedere `MEMORY_KEPT_FREE_GB`). | `THREADS` nel file `.env`, altrimenti i thread del processore del computer |
-| `--shifts <1-8>` | Quanto accuratamente vengono fatti i fingerprint delle canzoni. Più è alto, più trova ma più è lento, e `--shifts 2` cerca più in fretta. | 4 |
-| `--shard-timeout <minuti>` | Quanto tempo può richiedere un file del database prima di essere fermato e segnalato come non riuscito. | 15, oppure nessun limite in una ricerca di soli file `.afpt` e `.afpk` |
+| `--folder <cartella>` | Cerca solo in una cartella dentro `database`, ad esempio `--folder "indie-rock"`. Il percorso si scrive a partire dalla cartella `database` (`--folder "generi/indie-rock"`, con `/` o `\`), oppure basta il nome quando una sola cartella lo ha. Maiuscole e minuscole non contano. | `FOLDER` nel file `.env`, altrimenti tutto il database |
+| `--threads <numero>` | Quanti file del database vengono cercati contemporaneamente, da 1 al numero di thread del processore del computer. Se ne usano meno quando la memoria scarseggia (vedere `MEMORY_KEPT_FREE_GB`). | `THREADS` nel file `.env`, altrimenti i thread del processore meno quelli occupati dagli altri programmi all'inizio della ricerca, lasciandone loro almeno 2 |
+| `--shifts <1-8>` | Quanto accuratamente vengono fatti i fingerprint delle canzoni. Più è alto, più trova ma più è lento, e `--shifts 2` cerca più in fretta. | `SHIFTS` nel file `.env`, altrimenti 4 |
+| `--shard-timeout <minuti>` | Quanto tempo può richiedere un file del database prima di essere fermato e segnalato come non riuscito. | `SHARD_TIMEOUT` nel file `.env`, altrimenti 15, oppure nessun limite in una ricerca di più di 30 file o di soli file `.afpt` e `.afpk` |
+| `--no-song-limit` | Permette a una ricerca con il solo Audfprint di accettare un numero qualsiasi di canzoni e di file `.afpt` e `.afpk` (vedere [Cercare le canzoni](#cercare-le-canzoni)). | `NO_SONG_LIMIT` nel file `.env`, altrimenti al massimo 30 file |
+| `--log <impaginazione>` | L'impaginazione di ogni corrispondenza di Audfprint: `verbose` o `compact` (vedere [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)). | `LOG_STYLE` nel file `.env`, altrimenti `verbose` |
+| `--summary-order <ordine>` | L'ordine delle corrispondenze di Audfprint in `!summary`: `song` o `strongest` (vedere [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)). | `SUMMARY_ORDER` nel file `.env`, altrimenti `song` |
+| `--ladder <scale>` | Le scale che danno le etichette di Audfprint: `all`, oppure una o più tra `share`, `chance`, `separation` e `legacy` (vedere [Le etichette di Audfprint](#le-etichette-di-audfprint)). | `LADDER` nel file `.env`, altrimenti `all` |
 | `--resume` | Riprende una ricerca interrotta (vedere più sotto). | |
+| `--analyze-only` | Riscrive i resoconti dell'ultima ricerca di Audfprint, senza cercare (vedere più sotto). | |
 | `--merge <cartella>` | Manutenzione del database (vedere più sotto). | |
 | **MusicBrainz** | | |
 | `--musicbrainz-key <chiavi>` | Aggiunge queste chiavi di AcoustID, una o più separate da virgole, prima di quelle di `ACOUSTID_KEY`, per questo comando (vedere [Chiavi API per un solo comando](#chiavi-api-per-un-solo-comando)). | |
-| `--duration <min:max>` | Le durate delle canzoni, in secondi, che MusicBrainz cerca (da 30 a 600). Per una canzone breve provare `"30:200"`, per una lunga `"300:600"`. | `"140:360"` |
-| `--extension <secondi>` | Aiuta quando l'inizio della canzone deve allinearsi meglio, ad esempio quando la registrazione parte in ritardo: provare `--extension 15` se l'inizio sembra spostato di circa 15 secondi (al massimo 25). | 10 |
+| `--duration <min:max>` | Le durate delle canzoni, in secondi, che MusicBrainz cerca (da 30 a 600). Per una canzone breve provare `"30:200"`, per una lunga `"300:600"`. | `DURATION` nel file `.env`, altrimenti `"140:360"` |
+| `--extension <secondi>` | Aiuta quando l'inizio della canzone deve allinearsi meglio, ad esempio quando la registrazione parte in ritardo: provare `--extension 15` se l'inizio sembra spostato di circa 15 secondi (al massimo 25). | `EXTENSION` nel file `.env`, altrimenti 10 |
 | **Audiotag** | | |
 | `--audiotag-key <chiavi>` | Aggiunge queste chiavi di Audiotag, una o più separate da virgole, prima di quelle di `AUDIOTAG_KEY`, per questo comando (vedere [Chiavi API per un solo comando](#chiavi-api-per-un-solo-comando)). | |
 | `--audiotag-seconds <15-180>` | Quanti secondi di ogni canzone, dall'inizio, vanno ad Audiotag (vedere [La modalità Audiotag](#la-modalità-audiotag)). | `AUDIOTAG_SECONDS` nel file `.env`, altrimenti 180 |
@@ -747,11 +848,10 @@ Le opzioni vanno dopo `node werzatsong.js`.
 ### Scrivere le opzioni
 
 - Le opzioni iniziano con `--`, tranne `-h`, `-v`, `-u` e `-l`. Nei loro nomi non contano le maiuscole né i trattini o i trattini bassi tra le parole: `--AUDFPRINT`, `--Move-Searched`, `--moveSearched`, `--move_searched` e `-L` funzionano tutti. Lo stesso vale per le opzioni dei comandi dei crediti, di `update-werzatsong.cmd` e di `update-werzatsong.sh`.
-- Anche nelle parole di `--no-discord`, `--language`, `--move-searched` e `--update` le maiuscole non contano, come `KEEP-MATCH`, `With-Shazam` o `From-Fork`. Cartelle, nomi, link e chiavi si usano così come sono scritti.
-- Un valore con spazi, come un nome, una cartella o un elenco di chiavi API, si può scrivere con o senza virgolette: dopo `--webhook-name`, `--input`, `--folder`, `--move-searched`, `--merge`, `--language`, `--audiotag-key` e `--musicbrainz-key`, le parole fino all'opzione successiva formano il valore, con uno spazio tra l'una e l'altra.
+- Anche nelle parole di `--no-discord`, `--language`, `--move-searched`, `--log`, `--summary-order`, `--webhook-style`, `--ladder` e `--update` le maiuscole non contano, come `KEEP-MATCH`, `With-Shazam` o `From-Fork`, e lo stesso vale per `true` e `false`. Cartelle, nomi, link e chiavi si usano così come sono scritti.
+- `false` dopo un'opzione disattiva la sua impostazione del `.env` per un solo comando: `--shazam false` lascia fuori Shazam quando il `.env` ha `SHAZAM=true`, e lo stesso vale per le altre modalità, `--no-prompt`, `--no-song-limit`, `--no-discord` e `--move-searched`. Tra le opzioni con un valore, `--trim 0` cerca la canzone intera, e `--folder` senza niente dopo tutto il database.
+- Un valore con spazi, come un nome, una cartella o un elenco di chiavi API o di scale, si può scrivere con o senza virgolette: dopo `--webhook-name`, `--input`, `--folder`, `--move-searched`, `--merge`, `--language`, `--audiotag-key`, `--musicbrainz-key` e `--ladder`, le parole fino all'opzione successiva formano il valore, con uno spazio tra l'una e l'altra.
 - Le virgolette servono comunque per i caratteri che il terminale legge da sé, come `&` o `|`. Su Windows, un percorso tra virgolette si scrive senza barra rovesciata finale: `"D:\canzoni mie"`, non `"D:\canzoni mie\"`.
-- Le parole che non appartengono a nessuna opzione ricevono un avviso e vengono ignorate. Una parola che è il nome di un'opzione con un solo `-` o nessuno, come `-audfprint` o `audfprint`, riceve un avviso che indica `--audfprint`, e per il resto viene letta come qualsiasi altra parola. Questo avviso non c'è dopo `--help`, né nel valore dell'opzione che la parola nomina, come `folder` in `--folder old folder`.
-- Un'opzione che WerZatSong non ha, come `--extention` scritto al posto di `--extension`, riceve un avviso, con l'opzione che probabilmente si intendeva quando ce n'è una simile, e viene ignorata. Anche un'opzione numerica con un valore che non può prendere riceve un avviso, e conta come assente: si usa l'impostazione del `.env`, altrimenti il valore predefinito.
 
 ### Riprendere una ricerca interrotta: `--resume`
 
@@ -763,7 +863,17 @@ node werzatsong.js --audfprint --resume
 
 Vengono cercati solo i file del database che non aveva finito, poi tutto viene riportato come sempre. Funziona solo se nel frattempo non è stata avviata un'altra ricerca, perché una nuova ricerca sostituisce quello che serve a `--resume`. Elenca anche le canzoni a cui le altre modalità non erano ancora arrivate, per una ricerca nuova.
 
-Quando la ricerca interrotta aveva `--move-searched`, i suoi file vengono spostati alla fine come diceva, nella sua cartella: le risposte che le altre modalità hanno dato prima dell'interruzione contano, e i file a cui ne manca ancora una restano. Un `--move-searched` digitato insieme a `--resume` prende il suo posto, con le sue parole e la sua cartella.
+Quando la ricerca interrotta spostava i file, con `--move-searched` o `MOVE_SEARCHED`, i suoi file vengono spostati alla fine come diceva, nella sua cartella: le risposte che le altre modalità hanno dato prima dell'interruzione contano, e i file a cui ne manca ancora una restano. Un `--move-searched` digitato insieme a `--resume` prende il suo posto, con le sue parole e la sua cartella, mentre `MOVE_SEARCHED` non conta per `--resume`.
+
+### Riscrivere i resoconti: `--analyze-only`
+
+`--analyze-only` riscrive i resoconti dell'ultima ricerca di Audfprint a partire da quello che ha trovato, senza cercare niente:
+
+```
+node werzatsong.js --analyze-only --log compact
+```
+
+I resoconti vanno in una nuova cartella dentro `logs`, nell'impaginazione di `--log`, nell'ordine di `--summary-order` e con le scale di `--ladder` (o delle loro impostazioni), e su Discord come sempre, nello stile di `--webhook-style`. Serve quando WerZatSong è stato chiuso mentre scriveva i resoconti, per averli in un'altra impaginazione, in un altro ordine o con altre scale, o dopo aver cancellato i file delle canzoni. Una ricerca fermata a metà viene riportata fin dove è arrivata, e `--resume` può ancora completarla dopo. Come `--resume`, funziona solo se nel frattempo non è stata avviata un'altra ricerca, e non fa partire nessun'altra modalità.
 
 ### Unire i file del database: `--merge`
 
@@ -774,7 +884,9 @@ Quando la ricerca interrotta aveva `--move-searched`, i suoi file vengono sposta
 ### Velocizzare Audfprint
 
 - **isal:** installato insieme agli altri pacchetti Python (`pip install -r requirements.txt`), rende il caricamento dei file del database circa tre volte più veloce.
+- **`--no-song-limit`:** Audfprint legge ogni file del database una volta per ricerca, quindi con il solo Audfprint una ricerca di tutte le canzoni richiede meno tempo di diverse ricerche da 30.
 - **Insieme alle modalità online:** quando `--audfprint` è nel comando insieme a `--musicbrainz`, `--audiotag` o `--shazam`, queste cercano mentre Audfprint legge il database, quindi tutta la ricerca dura più o meno quanto la più lenta delle due. Per ogni canzone, le modalità online lavorano una dopo l'altra: prima MusicBrainz, poi Audiotag, poi Shazam.
+- **`--webhook-style summary`:** un solo messaggio su Discord prende il posto di un messaggio per canzone, e WerZatSong aspetta 2 secondi prima di ogni messaggio. È lo stile predefinito in una ricerca di più di 30 file.
 - **`--folder`** e **`--shifts 2`** rendono Audfprint più veloce (vedere [Tutte le opzioni](#tutte-le-opzioni)), e il [file delle impostazioni](#il-file-delle-impostazioni-env) ha le altre impostazioni che ne cambiano la velocità.
 
 ---
@@ -785,20 +897,34 @@ WerZatSong tiene le sue impostazioni nel file `.env` nella sua cartella. Si apre
 
 Ogni riga è `NOME=valore`, e una riga che inizia con `#` è una nota, che WerZatSong salta. Un valore vuoto vuol dire il valore predefinito, e così anche un'impostazione senza una riga nel `.env`, la cui riga si può copiare da `.env.example`. Un valore si può scrivere con o senza virgolette, anche un percorso con spazi, barre rovesciate o `#`, e un `#` dopo uno spazio inizia una nota a fine riga.
 
+La maggior parte delle impostazioni è un'opzione impostata per ogni ricerca, come `SHIFTS=2` per `--shifts 2`, e l'opzione digitata in un comando ne prende il posto per quel comando. Le opzioni che fanno una sola cosa e poi si fermano, come `--resume` o `--check`, non hanno un'impostazione. Una cartella che non si può usare, o una parola di `NO_DISCORD` che WerZatSong non ha, ferma WerZatSong prima della ricerca.
+
 | Impostazione | Cos'è |
 |---|---|
 | `WEBHOOK_URL` | Il webhook di Discord in cui vengono pubblicati i risultati. |
 | `WEBHOOK_NAME`, `WEBHOOK_AVATAR` | *Facoltative:* il nome con cui vengono pubblicati i messaggi e il link alla loro immagine, quelli di WerZatSong se vuote (vedere [Webhook, nome e immagine](#webhook-nome-e-immagine)). |
+| `NO_DISCORD` | *Facoltativa:* `true` non pubblica niente su Discord, come `--no-discord`, e `keep-match` o `keep-nomatch` pubblicano solo una parte dei messaggi (vedere [Senza webhook o senza una chiave API](#senza-webhook-o-senza-una-chiave-api)). Vuota, vengono pubblicati tutti i messaggi. |
 | `AUDIOTAG_KEY` | La chiave di Audiotag, o più chiavi separate da virgole, usate una alla volta (vedere [Più chiavi API](#più-chiavi-api)). `--audiotag-key` aggiunge chiavi per un solo comando. |
 | `ACOUSTID_KEY` | La chiave di AcoustID, o più chiavi separate da virgole, usate una alla volta (vedere [Più chiavi API](#più-chiavi-api)). `--musicbrainz-key` aggiunge chiavi per un solo comando. |
 | `LANGUAGE` | *Facoltativa:* la lingua di ogni comando senza `--language`, ad esempio `LANGUAGE=Italiano` o `LANGUAGE=it` (vedere [Lingue](#lingue)). |
+| `AUDFPRINT`, `AUDIOTAG`, `MUSICBRAINZ`, `SHAZAM` | *Facoltative:* `true` usa la modalità in ogni ricerca, come la sua opzione (vedere [Cercare le canzoni](#cercare-le-canzoni)). |
+| `NO_PROMPT` | *Facoltativa:* `true` non si ferma mai a chiedere niente, in una ricerca o in un aggiornamento, come `--no-prompt`. |
+| `TRIM` | *Facoltativa:* quanti secondi di ogni canzone vengono cercati, dall'inizio, come con `--trim`. La canzone intera se vuota o `0`. |
+| `MOVE_SEARCHED` | *Facoltativa:* sposta i file di ogni ricerca, come `--move-searched`: `true`, oppure le sue parole e la sua cartella (vedere [Spostare i file cercati](#spostare-i-file-cercati)). Vuota, non viene spostato niente. |
 | `INPUT_FOLDER` | *Facoltativa:* la cartella delle canzoni da cercare invece di `input`, per ogni ricerca senza `--input`. Un percorso relativo parte dalla cartella di WerZatSong, e `~` è la cartella home. Una cartella indicata qui non viene mai creata: se manca, non è una cartella o si trova in una delle cartelle che WerZatSong svuota (`temp`, `processed` e `precomputed`), la ricerca si interrompe e lo dice. |
 | `DATABASE_FOLDER` | *Facoltativa:* la cartella dei file PKLZ invece di `database`, ad esempio su un altro disco (vedere [Aggiungere il database dei PKLZ](#5-aggiungere-il-database-dei-pklz)), scritta come `INPUT_FOLDER`. Se manca, la modalità Audfprint si interrompe e lo dice. |
 | `NODE_COMMAND`, `PYTHON_COMMAND`, `FFMPEG_COMMAND` | Come vengono avviati Node.js, Python e FFmpeg (di solito `node`, `python` e `ffmpeg`). Per un programma che non è nel PATH, scrivere il suo percorso completo, ad esempio `C:\ffmpeg\bin\ffmpeg.exe` o `/opt/homebrew/bin/ffmpeg`. |
 | `AUDIOTAG_SECONDS`, `AUDIOTAG_MIN_SECONDS`, `AUDIOTAG_COOLDOWN_MIN`, `AUDIOTAG_COOLDOWN_MAX`, `AUDIOTAG_PAUSE_AFTER`, `AUDIOTAG_PAUSE_SECONDS` | *Facoltative:* quanta parte di ogni canzone va ad Audiotag, e quanto WerZatSong aspetta tra una canzone e l'altra (vedere [La modalità Audiotag](#la-modalità-audiotag)). |
+| `DURATION`, `EXTENSION` | *Facoltative:* `--duration` ed `--extension` per ogni ricerca, scritte allo stesso modo (vedere [Tutte le opzioni](#tutte-le-opzioni)). |
 | `SHAZAM_MAX_WINDOWS`, `SHAZAM_GIVE_UP_AFTER` | *Facoltative:* quante parti di ogni canzone vanno al massimo a Shazam, e dopo quante parti senza alcuna corrispondenza la canzone viene presa per una che Shazam non conosce (vedere [La modalità Shazam](#la-modalità-shazam)). |
-| `THREADS` | *Facoltativa:* quanti file del database vengono cercati contemporaneamente, per ogni ricerca senza `--threads` (da 1 a 16, i thread del processore del computer se vuota). Se ne usano meno quando la memoria scarseggia (vedere `MEMORY_KEPT_FREE_GB`). |
-| `MEMORY_KEPT_FREE_GB` | *Facoltativa:* quanta memoria, in GB, resta libera per gli altri programmi oltre a quella che usano già (da 0 a 64, 4 se vuota). WerZatSong conta 0,6 GB per ogni file del database cercato contemporaneamente, quindi quando la memoria scarseggia ne vengono cercati meno alla volta, mai meno di uno, e un avviso lo segnala. |
+| `FOLDER`, `SHIFTS`, `SHARD_TIMEOUT` | *Facoltative:* `--folder`, `--shifts` e `--shard-timeout` per ogni ricerca, scritte allo stesso modo (vedere [Tutte le opzioni](#tutte-le-opzioni)). |
+| `THREADS` | *Facoltativa:* quanti file del database vengono cercati contemporaneamente, per ogni ricerca senza `--threads`: da 1 al numero di thread del processore del computer. Se vuota, i thread del processore meno quelli occupati dagli altri programmi all'inizio della ricerca, lasciandone loro almeno 2, e una riga all'inizio della ricerca ne indica i numeri. Se ne usano meno quando la memoria scarseggia (vedere `MEMORY_KEPT_FREE_GB`). |
+| `MEMORY_KEPT_FREE_GB` | *Facoltativa:* quanta memoria, in GB, resta libera per gli altri programmi oltre a quella che usano già (da 0 a 64, 4 se vuota). WerZatSong conta per ogni file del database cercato contemporaneamente 0,5 GB, più la dimensione del file del database più grande della ricerca, più altrettanto per il file successivo letto in anticipo (al massimo 96 MB), più 64 MB per i fingerprint delle canzoni. Quindi quando la memoria scarseggia ne vengono cercati meno alla volta, mai meno di uno, e un avviso lo segnala. |
+| `NO_SONG_LIMIT` | *Facoltativa:* `true` permette a ogni ricerca con il solo Audfprint di accettare un numero qualsiasi di canzoni e di file `.afpt` e `.afpk`, come fa `--no-song-limit` per un solo comando. Vuota o `false`, mantiene il limite di 30 file. |
+| `LOG_STYLE` | *Facoltativa:* l'impaginazione di ogni corrispondenza di Audfprint, `verbose` o `compact`, e `verbose` se vuota (vedere [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)). |
+| `SUMMARY_ORDER` | *Facoltativa:* l'ordine delle corrispondenze di Audfprint in `!summary`, `song` o `strongest`, e `song` se vuota (vedere [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)). |
+| `LADDER` | *Facoltativa:* le scale che danno le etichette di Audfprint, scritte come con `--ladder`, e `all` se vuota (vedere [Le etichette di Audfprint](#le-etichette-di-audfprint)). |
+| `WEBHOOK_STYLE` | *Facoltativa:* come i risultati di Audfprint arrivano su Discord, `songs` o `summary`. Se vuota, `songs` fino a 30 file e `summary` oltre (vedere [Audfprint su Discord](#audfprint-su-discord)). |
 | `SEQUENTIAL_MODES=on` | *Facoltativa:* fa partire prima le modalità online e poi Audfprint, invece che contemporaneamente. |
 | `FAST_INFLATE=off` | *Facoltativa:* non usa isal anche quando è installato. |
 | `VERIFY_CHECKSUMS=always` | *Facoltativa:* controlla che ogni file del database non sia danneggiato a ogni ricerca. Senza (e senza isal), ogni file viene controllato la prima volta che viene letto e poi circa una volta al mese, finché non cambia. Con isal, ogni file viene controllato comunque ogni volta. |
@@ -811,7 +937,7 @@ Ogni riga è `NOME=valore`, e una riga che inizia con `#` è una nota, che WerZa
 
 ## Aggiornare WerZatSong
 
-`node werzatsong.js --update` (o `-u`) cerca una versione più recente, dice quale ha trovato e chiede prima di cambiare qualcosa. Fare doppio clic su `update-werzatsong.cmd` (Windows) o digitare `sh update-werzatsong.sh` (macOS e Linux) fa la stessa cosa. WerZatSong non cerca mai aggiornamenti da solo, e con `--no-prompt` l'aggiornamento va avanti senza chiedere.
+`node werzatsong.js --update` (o `-u`) cerca una versione più recente, dice quale ha trovato e chiede prima di cambiare qualcosa. Fare doppio clic su `update-werzatsong.cmd` (Windows) o digitare `sh update-werzatsong.sh` (macOS e Linux) fa la stessa cosa. WerZatSong non cerca mai aggiornamenti da solo, e con `--no-prompt`, oppure `NO_PROMPT=true` nel `.env`, l'aggiornamento va avanti senza chiedere.
 
 Come arrivano i nuovi file dipende da come è stata scaricata la cartella:
 
@@ -842,7 +968,6 @@ update-werzatsong.cmd force
 - Le modifiche possono arrivare su GitHub prima di un nuovo numero di versione. Senza `force` o `from-fork-force`, aspettano la versione successiva. Quando quello che c'è online ha lo stesso numero di versione della cartella ma è diverso, l'aggiornamento lo dice e indica la parola che lo porta.
 - In una cartella scaricata come ZIP, le due parole `force` scrivono ogni file diverso. Quando la fonte ha una versione più vecchia della cartella, tornano a quella, ma mai a una versione più vecchia della v3.1.1.
 - In una cartella clonata con Git, le due parole `force` portano ogni nuovo commit. Git va solo avanti, quindi una cartella con dei commit che la fonte non ha resta com'è, e l'aggiornamento lo dice.
-- Una parola che l'aggiornamento non accetta, come `form-fork`, o un fork scritto in un altro modo, riceve un avviso, e non cambia niente.
 
 Per aggiornare a mano, invece:
 
@@ -870,7 +995,7 @@ Il sistema non trova quel programma. Vedere il [passaggio 1 dell'installazione,]
 
 <br>
 
-Cercare il resto in un secondo gruppo: `--move-searched` sposta via quelli già cercati. Una ricerca di soli file `.afpt` e `.afpk` non ha limiti (vedere [Cercare le canzoni](#cercare-le-canzoni)).
+Cercare il resto in un secondo gruppo: `--move-searched` sposta via quelli già cercati. Una ricerca di soli file `.afpt` e `.afpk` non ha limiti, e una ricerca con il solo Audfprint accetta un numero qualsiasi di file con `--no-song-limit` (vedere [Cercare le canzoni](#cercare-le-canzoni)).
 
 </details>
 
@@ -906,7 +1031,7 @@ Copiarlo di nuovo da Discord o dal sito, senza spazi. Un link di webhook inizia 
 
 <br>
 
-Controllare `WEBHOOK_URL` nel [file delle impostazioni](#il-file-delle-impostazioni-env), o il link dopo `--webhook-link`, e che il comando non abbia `--no-discord`. Se il webhook è stato cancellato in Discord, crearne uno nuovo.
+Controllare `WEBHOOK_URL` nel [file delle impostazioni](#il-file-delle-impostazioni-env), o il link dopo `--webhook-link`, e che né il comando abbia `--no-discord` né il `.env` un `NO_DISCORD`. Se il webhook è stato cancellato in Discord, crearne uno nuovo. Con `--webhook-style summary`, e in una ricerca di più di 30 file, Audfprint pubblica solo alla fine della ricerca.
 
 </details>
 
@@ -925,6 +1050,15 @@ La registrazione è troppo corta o quasi silenziosa per un fingerprint. Gli altr
 <br>
 
 Non c'è nessuna ricerca interrotta da riprendere (vedere [`--resume`](#riprendere-una-ricerca-interrotta---resume)). Avviare una ricerca normale.
+
+</details>
+
+<details>
+<summary><b>"Niente da analizzare"</b></summary>
+
+<br>
+
+`temp` non contiene nessuna ricerca di Audfprint di cui si possano riscrivere i resoconti (vedere [`--analyze-only`](#riscrivere-i-resoconti---analyze-only)), oppure l'ultima è stata avviata da una versione precedente di WerZatSong. Avviare una ricerca normale.
 
 </details>
 
@@ -981,7 +1115,7 @@ La modalità MusicBrainz crea i suoi fingerprint con `libs/fpcalc/fpcalc_macos`,
 
 Sviluppato da **Nel** con contributi di **Numerophobe,** **AzureBlast** e **Mystic65.**
 
-Rifatto da **some random account** e **EierkuchenHD.**
+Rifatto da **some random account,** **EierkuchenHD** e **Mystic65.**
 
 Traduzione in italiano a cura di **some random account.**
 

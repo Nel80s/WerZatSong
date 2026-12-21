@@ -181,32 +181,9 @@ function has(key){
     return Object.prototype.hasOwnProperty.call(strings, key) || Object.prototype.hasOwnProperty.call(english, key)
 }
 
-// A number with decimals filled into a text is written with the mark of the
-// language, decimal_separator in its file: 1.5 GB in English, 1,5 GB in
-// Italian. Versions (3.1.1, or a two-part one) are left as they are.
-const DECIMAL_NUMBER = /^-?\d+\.\d+$/
-function localNumbers(vars){
-    const mark = strings.decimal_separator ?? '.'
-    if(mark === '.')
-        return vars
-    const local = {}
-    for(const [name, value] of Object.entries(vars)){
-        const decimal = (typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value))
-            || (typeof value === 'string' && DECIMAL_NUMBER.test(value))
-        local[name] = decimal && !/version|online|current/i.test(name) ? String(value).replace('.', mark) : value
-    }
-    return local
-}
-
 function t(key, vars = {}){
     const template = strings[key] ?? english[key] ?? key
-    return fill(template, localNumbers(vars))
-}
-
-// The English text, whatever the language: for the few messages that have to
-// be readable before the language is known to be valid.
-function tEnglish(key, vars = {}){
-    return fill(english[key] ?? key, vars)
+    return fill(template, vars)
 }
 
 const supportedLanguageNames = Object.values(LANGUAGES).flatMap(({ names }) => names)
@@ -232,7 +209,6 @@ module.exports = {
     supportedLanguageCodes,
     supportedLanguageNames,
     t,
-    tEnglish,
     unsupportedLanguage: unsupported,
     yargsLocale: LANGUAGES[language].yargs
 }
