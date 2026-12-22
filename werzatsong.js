@@ -867,6 +867,22 @@ function runToolLines(command, args, onLine){
     })
 }
 
+// What a search script answers: the last line it prints, as JSON. field is one
+// that only the answer has, not the lines before it. A script that fails after
+// its answer, while it ends, has answered all the same.
+async function scriptAnswer(search, field){
+    const lastLine = stdout => JSON.parse(String(stdout || '').trim().split('\n').pop())
+    try { return lastLine((await search).stdout) }
+    catch(error){
+        let answer = null
+        try { answer = lastLine(error.stdout) }
+        catch { /* it failed before it had an answer */ }
+        if(answer?.[field] === undefined)
+            throw error
+        return answer
+    }
+}
+
 // Bounded-concurrency pool. Preserves input order in the returned array and
 // never rejects as long as `worker` handles its own errors.
 async function runPool(items, limit, worker){
@@ -3065,10 +3081,9 @@ async function musicbrainz(env, file, extension, duration){
         // with "-" for an option of its own, so an input file whose name starts
         // with one ("-abc.mp3") would arrive as --file true and crash the script.
         await runTool(env.NODE_COMMAND, [consts.FPCALC_SCRIPT, `--file=${file}`, `--extension=${extension}`])
-        const { stdout } = await runToolLines(env.NODE_COMMAND, [consts.MUSICBRAINZ_SCRIPT, `--file=${fileBasename}`, `--duration=${duration}`,
+        const answer = await scriptAnswer(runToolLines(env.NODE_COMMAND, [consts.MUSICBRAINZ_SCRIPT, `--file=${fileBasename}`, `--duration=${duration}`,
             `--min-score=${MUSICBRAINZ_MIN_SCORE}`, `--key-index=${musicbrainzKeyIndex}`, `--log=${searchLog(MUSICBRAINZ_DEBUG_LOG)}`],
-        line => announceMusicbrainz(env, line, fileBasename))
-        const answer = JSON.parse(stdout.trim().split('\n').pop())
+        line => announceMusicbrainz(env, line, fileBasename)), 'matches')
         musicbrainzKeyIndex = answer.keyIndex
         if(answer.noKeysLeft)
             musicbrainzStopped = true
@@ -3513,13 +3528,12 @@ async function shazam(env, file){
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
         await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
         const { SHAZAM_MAX_WINDOWS: maxWindows, SHAZAM_GIVE_UP_AFTER: giveUpAfter } = shazamSettings || readShazamSettings(env)
-        const { stdout } = await runToolLines(env.PYTHON_COMMAND,
+        const answer = await scriptAnswer(runToolLines(env.PYTHON_COMMAND,
             [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,
                 ...(shazamSpan > 0 ? ['--span', String(shazamSpan)] : []),
                 ...(maxWindows !== null ? ['--max-windows', String(maxWindows)] : []),
                 ...(giveUpAfter !== null ? ['--give-up-after', String(giveUpAfter)] : [])],
-            line => announceShazam(line, fileBasename))
-        const answer = JSON.parse(stdout.trim().split('\n').pop())
+            line => announceShazam(line, fileBasename)), 'windows')
         if(Number.isFinite(answer.span))
             shazamSpan = answer.span
         appendLogLine(searchLog(SHAZAM_ACTIVITY_LOG), {

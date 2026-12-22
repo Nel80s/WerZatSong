@@ -1,7 +1,7 @@
 const dotenv = require('dotenv')
 const { readFileSync, unlinkSync } = require('node:fs')
 const { join } = require('node:path')
-const { request } = require('undici')
+const { getGlobalDispatcher, request } = require('undici')
 const { hideBin } = require('yargs/helpers')
 const yargs = require('yargs/yargs')
 const consts = require('../utils/consts')
@@ -236,7 +236,11 @@ async function main(){
     }
     summary.noKeysLeft = keys.length === 0
     summary.keyIndex = keys.length > 0 ? current : 0
-    process.stdout.write(`${JSON.stringify(summary)}\n`, () => process.exit())
+    process.stdout.write(`${JSON.stringify(summary)}\n`)
+    // The program ends by itself once its connections are closed. On Windows,
+    // process.exit() while they still close can crash Node, and the exit code
+    // of the crash makes a search that is done count as a failed one.
+    await getGlobalDispatcher().close()
 }
 
 main()
