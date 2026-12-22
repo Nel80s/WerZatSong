@@ -529,7 +529,7 @@ Each setting goes in the [settings file](#the-settings-file-env), for example `S
 
 <br>
 
-When Shazam limits the requests from the computer (HTTP 429), or gives no answer within 30 seconds, WerZatSong waits and asks about the same part again, after pauses of 60, 120 and 300 seconds. Each limit also makes the 60 seconds of the pace above 30 seconds longer, up to 180, until the search ends. If it still fails after the last pause, the song gets no result and the Shazam mode stops, while the other modes carry on.
+When Shazam limits the requests from the computer (HTTP 429), can't be reached or gives no answer within 30 seconds, WerZatSong waits and asks about the same part again, after pauses of 60, 120 and 300 seconds. Each limit also makes the 60 seconds of the pace above 30 seconds longer, up to 180, until the search ends. If it still fails after the last pause, the song gets no result and the Shazam mode stops, while the other modes carry on.
 
 </details>
 

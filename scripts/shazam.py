@@ -51,13 +51,13 @@ WINDOW_TIMEOUT_SECONDS = 30
 BURST = 3
 SPAN_SECONDS = 60
 ANNOUNCE_SECONDS = 5
-# When Shazam still limits the searches (HTTP 429) or gives no answer within
-# WINDOW_TIMEOUT_SECONDS, the same window is asked again after each of these
-# pauses, in seconds. Still nothing after the last one: Shazam stops for the
-# rest of the run, since every later song would wait just as long. Each HTTP
-# 429 also makes the span SPAN_STEP_SECONDS longer, up to MAX_SPAN_SECONDS,
-# for the rest of the run: werzatsong.js passes it on from one song to the
-# next with --span.
+# When Shazam still limits the searches (HTTP 429), can't be reached or gives
+# no answer within WINDOW_TIMEOUT_SECONDS, the same window is asked again after
+# each of these pauses, in seconds. Still nothing after the last one: Shazam
+# stops for the rest of the run, since every later song would wait just as
+# long. Each HTTP 429 also makes the span SPAN_STEP_SECONDS longer, up to
+# MAX_SPAN_SECONDS, for the rest of the run: werzatsong.js passes it on from
+# one song to the next with --span.
 PAUSES = [60, 120, 300]
 SPAN_STEP_SECONDS = 30
 MAX_SPAN_SECONDS = 180
@@ -109,7 +109,7 @@ def windows(path, max_windows):
 
 
 class Blocked(Exception):
-    """ Shazam still limits the searches, or still gives no answer, after every pause of PAUSES. """
+    """ Shazam still limits the searches, can't be reached or gives no answer after every pause of PAUSES. """
 
     def __init__(self, reason):
         super().__init__(reason)
@@ -181,6 +181,7 @@ def wider(span):
 
 
 async def recognize(shazam, piece, log, name, at, pace):
+    from aiohttp import ClientError
     from shazamio.exceptions import RateLimited
     await wait_turn(pace, at)
     for index, pause in enumerate([*PAUSES, None]):
@@ -196,6 +197,10 @@ async def recognize(shazam, piece, log, name, at, pace):
         except asyncio.TimeoutError:
             reason = 'no answer'
             log_line(log, {'file': name, 'at': at, 'error': f'no answer within {WINDOW_TIMEOUT_SECONDS} seconds', 'pause': pause})
+        except (ClientError, OSError) as error:
+            # After asyncio.TimeoutError, which is an OSError too since Python 3.11.
+            reason = 'unreachable'
+            log_line(log, {'file': name, 'at': at, 'error': f'{type(error).__name__}: {error}', 'pause': pause})
         if pause is None:
             raise Blocked(reason)
         announce({'pause': pause, 'reason': reason, 'next': PAUSES[index + 1:], 'at': at, 'timeout': WINDOW_TIMEOUT_SECONDS,
@@ -205,6 +210,7 @@ async def recognize(shazam, piece, log, name, at, pace):
 
 
 async def main(path, log, name, span, sent, max_windows, give_up_after):
+    from aiohttp import ClientError
     from aiohttp_retry import ExponentialRetry
     from shazamio import Shazam
     from shazamio.client import HTTPClient
@@ -219,9 +225,10 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
     tried = []
     stopped = None
     pace = {'span': min(MAX_SPAN_SECONDS, max(SPAN_SECONDS, span)), 'file': sent, 'sent': load_sent(sent) if sent else []}
-    # A few quick retries when Shazam's server fails. HTTP 429 is left out, so
-    # it reaches recognize() and gets a longer wait there.
-    client = HTTPClient(retry_options=ExponentialRetry(attempts=4, max_timeout=10, statuses={500, 502, 503, 504}))
+    # A few quick retries when Shazam's server fails or the connection drops
+    # (aiohttp_retry repeats no exception it is not given). HTTP 429 is left
+    # out, so it reaches recognize() and gets a longer wait there.
+    client = HTTPClient(retry_options=ExponentialRetry(attempts=4, max_timeout=10, statuses={500, 502, 503, 504}, exceptions={ClientError, OSError}))
     async with Shazam(http_client=client) as shazam:
         for count, at, piece in windows(path, max_windows):
             if not found and len(tried) >= give_up_after:
@@ -240,9 +247,10 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
                     await asyncio.sleep(min(response['retryms'] / 1000, MAX_RETRY_SECONDS))
                 continue
             key = track.get('key') or track.get('title')
-            text = track.get('share', {}).get('text') or f"{track.get('title')} - {track.get('subtitle')}"
+            share = track.get('share') or {}
+            text = share.get('text') or f"{track.get('title')} - {track.get('subtitle')}"
             tried.append({'at': at, 'answer': text, 'key': key, 'offset': offset, 'skew': skew})
-            song = found.setdefault(key, {'song': text, 'link': track.get('url') or track.get('share', {}).get('href'), 'at': [], 'skews': [], 'shifts': [], 'confirmed': False})
+            song = found.setdefault(key, {'song': text, 'link': track.get('url') or share.get('href'), 'at': [], 'skews': [], 'shifts': [], 'confirmed': False})
             shift = offset - at if isinstance(offset, (int, float)) else None
             if shift is not None and any(
                     other is not None and abs(shift - other) <= ALIGN_SECONDS + ALIGN_SHARE * abs(at - other_at)
@@ -261,9 +269,10 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
             if song['confirmed']:
                 break
         await client.close()
-    # stopped: 'rate limited' or 'no answer' when Shazam still limited the
-    # searches, or still gave no answer, after every pause, so the windows
-    # after it were not tried. That is not a song Shazam doesn't know.
+    # stopped: 'rate limited', 'unreachable' or 'no answer' when Shazam still
+    # limited the searches, could not be reached or gave no answer after every
+    # pause, so the windows after it were not tried. That is not a song Shazam
+    # doesn't know.
     # seconds, max_windows and give_up_after: the length of the song and the
     # limits it was searched with, for the log.
     answer = {'song': None, 'link': None, 'at': [], 'tried': len(tried), 'confirmed': False, 'skew': None, 'windows': tried,

@@ -1791,7 +1791,9 @@ function codeBlockMessage(header, body, { entries = false } = {}){
             // does this). Cutting on a line boundary would leave the message
             // with no body at all, so this one gets cut mid-line instead.
             const notice = `\n${t('webhook_truncated_one_line')}`
-            kept.push(lines[0].slice(0, Math.max(0, room - notice.length)))
+            // Never between the two halves of an emoji: Discord turns down a
+            // message with one of them alone.
+            kept.push(lines[0].slice(0, Math.max(0, room - notice.length)).replace(/[\uD800-\uDBFF]$/, ''))
             text = `${kept[0]}${notice}`
         }
         else
@@ -3563,7 +3565,7 @@ function announceShazam(line, file){
     const then = entry.next.length > 0
         ? t('shazam_pause_then', { pauses: entry.next.map(seconds => `${seconds} s`).join(', ') })
         : t('shazam_pause_last')
-    const text = entry.reason === 'rate limited' ? 'shazam_pause_limited' : 'shazam_pause_no_answer'
+    const text = { 'rate limited': 'shazam_pause_limited', unreachable: 'shazam_pause_unreachable' }[entry.reason] || 'shazam_pause_no_answer'
     const span = Number.isFinite(entry.span) ? ` ${t('shazam_span', { parts: entry.burst, span: entry.span })}` : ''
     warning(t(text, { file, seconds: entry.pause, timeout: entry.timeout, then }) + span, Mode.SHAZAM)
 }
@@ -3620,7 +3622,7 @@ async function shazam(env, file){
         }
         if(answer.stopped){
             shazamStopped = true
-            const text = answer.stopped === 'rate limited' ? 'shazam_rate_limited' : 'shazam_stopped_no_answer'
+            const text = { 'rate limited': 'shazam_rate_limited', unreachable: 'shazam_stopped_unreachable' }[answer.stopped] || 'shazam_stopped_no_answer'
             warning(t(text, { file: fileBasename, seconds: answer.waited, timeout: answer.timeout }), Mode.SHAZAM)
         }
     }

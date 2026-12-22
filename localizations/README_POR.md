@@ -529,7 +529,7 @@ Cada configuração vai no [arquivo de configurações](#o-arquivo-de-configura�
 
 <br>
 
-Quando o Shazam limita os pedidos do computador (HTTP 429), ou não responde em 30 segundos, o WerZatSong espera e pede de novo a mesma parte, depois de pausas de 60, 120 e 300 segundos. Cada limite também deixa os 60 segundos do ritmo acima 30 segundos mais longos, até 180, até o fim da busca. Se ainda falhar depois da última pausa, a música fica sem resultado e o modo Shazam para, enquanto os outros modos continuam.
+Quando o Shazam limita os pedidos do computador (HTTP 429), está inacessível ou não responde em 30 segundos, o WerZatSong espera e pede de novo a mesma parte, depois de pausas de 60, 120 e 300 segundos. Cada limite também deixa os 60 segundos do ritmo acima 30 segundos mais longos, até 180, até o fim da busca. Se ainda falhar depois da última pausa, a música fica sem resultado e o modo Shazam para, enquanto os outros modos continuam.
 
 </details>
 

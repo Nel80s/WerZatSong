@@ -14,6 +14,8 @@ const AUDIOTAG_SLEEP = 0.5 // seconds
 const AUDIOTAG_QUICK_ASKS = 20
 const AUDIOTAG_SLOW_SLEEP = 2 // seconds
 const AUDIOTAG_RESULT_WAIT = 120 // seconds
+// How long Audiotag may take to answer a request without a song in it.
+const AUDIOTAG_TIMEOUT = 30000 // milliseconds
 
 const Status = {
     FOUND: 'found',
@@ -43,6 +45,7 @@ async function postAudiotag(data, isValidating = false, key = null, action = nul
     const isToken = typeof data === 'string'
     const response = await request(consts.AUDIOTAG_ENDPOINT, {
         method: 'POST',
+        ...(isToken ? { headersTimeout: AUDIOTAG_TIMEOUT, bodyTimeout: AUDIOTAG_TIMEOUT } : {}),
         headers: isToken ? {
             'Content-Type': 'application/x-www-form-urlencoded'
         } : data.getHeaders(),
@@ -107,9 +110,22 @@ async function searchWithAudiotag(key, file, { logFile = null, seconds = AUDIOTA
             return response
         }
         const asked = Date.now()
+        let noAnswer = null
         for(let attempt = 1; Date.now() - asked < AUDIOTAG_RESULT_WAIT * 1000; attempt++){
             await sleep(attempt <= AUDIOTAG_QUICK_ASKS ? AUDIOTAG_SLEEP : AUDIOTAG_SLOW_SLEEP)
-            const searchResult = await postAudiotag(initialResult.token, false, key)
+            let searchResult
+            // The song is uploaded and charged by now: when the connection
+            // drops, or a web server's error page comes back, the result is
+            // asked for again.
+            try {
+                searchResult = await postAudiotag(initialResult.token, false, key)
+                noAnswer = null
+            }
+            catch(error){
+                noAnswer = error
+                appendLogLine(logFile, { step: 'get_result', key: maskKey(key), file: basename(file), attempt, error: error.message })
+                continue
+            }
             appendLogLine(logFile, { step: 'get_result', key: maskKey(key), file: basename(file), attempt, response: searchResult })
             if(!searchResult.success)
                 return failed(searchResult.error)
@@ -122,6 +138,8 @@ async function searchWithAudiotag(key, file, { logFile = null, seconds = AUDIOTA
             response.status = response.match ? 'found' : 'not_found'
             return response
         }
+        if(noAnswer)
+            throw noAnswer
         response.status = 'timeout'
         return response
     }

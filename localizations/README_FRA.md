@@ -529,7 +529,7 @@ Chaque réglage va dans le [fichier des réglages](#le-fichier-des-réglages-env
 
 <br>
 
-Quand Shazam limite les requêtes depuis l'ordinateur (HTTP 429), ou ne répond pas dans les 30 secondes, WerZatSong attend et redemande la même partie, après des pauses de 60, 120 et 300 secondes. Chaque limite allonge aussi de 30 secondes les 60 du rythme ci-dessus, jusqu'à 180, jusqu'à la fin de la recherche. S'il échoue encore après la dernière pause, la chanson n'a pas de résultat et le mode Shazam s'arrête, tandis que les autres modes continuent.
+Quand Shazam limite les requêtes depuis l'ordinateur (HTTP 429), est injoignable ou ne répond pas dans les 30 secondes, WerZatSong attend et redemande la même partie, après des pauses de 60, 120 et 300 secondes. Chaque limite allonge aussi de 30 secondes les 60 du rythme ci-dessus, jusqu'à 180, jusqu'à la fin de la recherche. S'il échoue encore après la dernière pause, la chanson n'a pas de résultat et le mode Shazam s'arrête, tandis que les autres modes continuent.
 
 </details>
 
