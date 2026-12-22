@@ -520,7 +520,7 @@ function decodeEntities(text){
     return String(text).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, entity) => {
         if(entity[0] === '#'){
             const code = entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10)
-            return Number.isFinite(code) ? String.fromCodePoint(code) : whole
+            return code <= 0x10ffff ? String.fromCodePoint(code) : whole
         }
         return ENTITIES[entity.toLowerCase()] ?? whole
     })
@@ -659,7 +659,7 @@ function cellLink(html){
         return ''
     const link = decodeEntities(href)
     const wrapped = /^https?:\/\/www\.google\.com\/url\?(?:.*&)?q=([^&]+)/i.exec(link)
-    return wrapped ? decodeURIComponent(wrapped[1]) : link
+    return wrapped ? decodeURIComponentSafe(wrapped[1]) : link
 }
 
 // One tab of Google Sheets' HTML export.

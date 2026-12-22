@@ -472,7 +472,7 @@
     "credits_update_logs_done": "Filled in {lines} credit line(s) in {files} result file(s).",
     "credits_update_logs_none": "No result file had missing credits that are known now ({checked} credit lines checked).",
     "credits_update_no_logs": "There is no {folder} folder, so there are no result files to fill in.",
-    "credits_update_logs_failed": "{count} result files in {folder} could not be filled in, because they could not be written to. They were left as they were.",
+    "credits_update_logs_failed": "{count} result files in {folder} could not be filled in, because they could not be read or changed. They were left as they were.",
     "credits_update_failed": "The credits update did not work (see above), so WerZatSong keeps using the credits it already had. Check the internet connection and run it again.",
     "credits_update_hint": "Results that do not say who fingerprinted or suggested their pklz: {count}. To get the newest credits from the Lostwave Fingerprints sheet, run {launcher} in the WerZatSong folder (or npm run credits:update): it also adds them to the earlier result files.",
     "credits_sync_failed": "The credits update failed: the Lostwave Fingerprints sheet could not be downloaded or read ({reason}). Nothing was changed.",

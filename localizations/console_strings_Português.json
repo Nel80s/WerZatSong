@@ -472,7 +472,7 @@
     "credits_update_logs_done": "Linhas de créditos completadas: {lines}, em {files} arquivo(s) de resultados.",
     "credits_update_logs_none": "Nenhum arquivo de resultados tinha créditos faltando que agora são conhecidos ({checked} linhas de créditos verificadas).",
     "credits_update_no_logs": "A pasta {folder} não existe, então não há arquivos de resultados para completar.",
-    "credits_update_logs_failed": "{count} arquivos de resultados em {folder} não puderam ser completados, porque não podiam ser alterados. Ficaram como estavam.",
+    "credits_update_logs_failed": "{count} arquivos de resultados em {folder} não puderam ser completados, porque não podiam ser lidos ou alterados. Ficaram como estavam.",
     "credits_update_failed": "A atualização dos créditos não funcionou (ver acima), então o WerZatSong continua usando os créditos que já tinha. Verificar a conexão com a internet e tentar de novo.",
     "credits_update_hint": "Resultados que não dizem quem fez ou sugeriu o pklz deles: {count}. Para pegar os créditos mais recentes da planilha Lostwave Fingerprints, executar {launcher} na pasta do WerZatSong (ou npm run credits:update): ele também os adiciona aos arquivos de resultados anteriores.",
     "credits_sync_failed": "A atualização dos créditos falhou: não foi possível baixar ou ler a planilha Lostwave Fingerprints ({reason}). Nada foi alterado.",

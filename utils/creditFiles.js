@@ -62,7 +62,12 @@ function parseCreditFile(text){
             suggesters: namesGiven(file.suggestedBy)
         }))
         .filter(file => file.name || file.sha256)
-    return { fingerprinters: namesGiven(data.fingerprintedBy), suggesters: namesGiven(data.suggestedBy), files }
+    const byName = new Map()
+    for(const file of files.filter(file => file.name)){
+        const key = nameKey(file.name)
+        byName.set(key, [...(byName.get(key) || []), file])
+    }
+    return { fingerprinters: namesGiven(data.fingerprintedBy), suggesters: namesGiven(data.suggestedBy), files, byName }
 }
 
 // A folder's real path, so a folder reached through a link and the same
@@ -78,9 +83,10 @@ const realOf = path => {
  * path. Folders and files linked into the database are followed, each real
  * folder once, as listPklz (utils/database.js) follows them for the search.
  * unreadable: the credit files that are not valid JSON in this format.
+ * around and said: what creditFilesSay has found out so far.
  */
 function scanDatabase(root){
-    const scan = { root: root ? resolve(root) : null, creditFiles: new Map(), pklz: new Map(), unreadable: [] }
+    const scan = { root: root ? resolve(root) : null, creditFiles: new Map(), pklz: new Map(), unreadable: [], around: new Map(), said: new Map() }
     if(!scan.root)
         return scan
     const seen = new Set()
@@ -165,9 +171,8 @@ const statOf = path => {
 
 // The entry of a credit file about the pklz at path, by its name and size.
 function entryFor(creditFile, path, stat){
-    const name = nameKey(basename(path))
     const sameSize = file => file.bytes === null || stat === null || file.bytes === stat.size
-    return creditFile.files.find(file => file.name && nameKey(file.name) === name && sameSize(file)) || null
+    return (creditFile.byName.get(nameKey(basename(path))) || []).find(sameSize) || null
 }
 
 // A listed file anywhere in the database with this pklz's size and SHA-256.
@@ -203,15 +208,35 @@ const inside = (folder, root) => {
     return way === '' || (!way.startsWith('..') && !isAbsolute(way))
 }
 
+// The credit files of a folder and of the folders around it, nearest first, by
+// the folders' real paths (see scanDatabase).
+function creditFilesAround(scan, folder){
+    if(!scan.around.has(folder)){
+        const own = scan.creditFiles.get(realOf(folder))
+        const outer = folder === scan.root || dirname(folder) === folder ? [] : creditFilesAround(scan, dirname(folder))
+        scan.around.set(folder, own ? [own, ...outer] : outer)
+    }
+    return scan.around.get(folder)
+}
+
 /*
  * What the credit files say about a pklz, by its path or, when only its name
  * is known, by where a pklz of that name is in the database:
  * { fingerprinters, suggesters }, each null when they say nothing.
+ * Looked up once for each pklz: a search asks for every match, and an answer
+ * takes several looks at the disk.
  */
 function creditFilesSay(scan, { pklzPath = null, pklzName = null } = {}){
-    const found = { fingerprinters: null, suggesters: null }
     if(!scan || scan.creditFiles.size === 0)
-        return found
+        return { fingerprinters: null, suggesters: null }
+    const key = `${pklzPath || ''}\u0000${pklzName || ''}`
+    if(!scan.said.has(key))
+        scan.said.set(key, lookUpCreditFiles(scan, pklzPath, pklzName))
+    return scan.said.get(key)
+}
+
+function lookUpCreditFiles(scan, pklzPath, pklzName){
+    const found = { fingerprinters: null, suggesters: null }
     // By name only when the database has one pklz of that name. A path that
     // is not a full one is inside the database (credits:report lists them so).
     const named = pklzName ? scan.pklz.get(nameKey(basename(String(pklzName)))) || [] : []
@@ -223,16 +248,7 @@ function creditFilesSay(scan, { pklzPath = null, pklzName = null } = {}){
         found.suggesters = found.suggesters || said.suggesters
     }
     const stat = statOf(path)
-    // The credit files of its folder and of the folders around it, nearest
-    // first, by the folders' real paths (see scanDatabase).
-    const around = []
-    for(let folder = dirname(path); ; folder = dirname(folder)){
-        const real = realOf(folder)
-        if(scan.creditFiles.has(real))
-            around.push(scan.creditFiles.get(real))
-        if(folder === scan.root || dirname(folder) === folder)
-            break
-    }
+    const around = creditFilesAround(scan, dirname(path))
     // Listed by name in its own package first, then by checksum anywhere.
     for(const creditFiles of around){
         const listed = creditFiles.map(creditFile => [creditFile, entryFor(creditFile, path, stat)]).find(([, entry]) => entry)
