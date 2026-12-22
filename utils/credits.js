@@ -314,7 +314,18 @@ function indexMap(entries){
         if(pattern.every(part => part.kind === 'word'))
             plain.set(pattern.map(part => part.value).join(' '), entry)
     }
-    return { files, names, plain, copies, exact }
+    return { files, names, plain, copies, exact, folderKeys: { plain: new Map(), exact: new Map() } }
+}
+
+// The key of index.plain or index.exact (names) that a folder is named like,
+// or null: folderKeyIn in utils/creditsRules.js. Looked up once for each
+// folder name: it can take going through all of them, and many of the pklz of
+// a search are in the same folders.
+function folderKeyOf(index, names, folder){
+    const known = index.folderKeys[names]
+    if(!known.has(folder))
+        known.set(folder, folderKeyIn(index[names], folder))
+    return known.get(folder)
 }
 
 const makersOf = entry => JSON.stringify(entry.claimers.length > 0 ? entry.claimers : entry.fingerprinters)
@@ -348,7 +359,7 @@ function findInMap(index, name){
 // The sheet name a folder is named like ("WFMU_FINGERPRINTS"), the same way
 // credits:build matches folders (folderKeyIn in utils/creditsRules.js).
 function findFolderInMap(index, folder){
-    const key = folderKeyIn(index.plain, folder)
+    const key = folderKeyOf(index, 'plain', folder)
     return key !== null ? [index.plain.get(key)] : []
 }
 
@@ -361,13 +372,13 @@ function findFolderInMap(index, folder){
  */
 function findNumberedInFolders(index, folders){
     for(const folder of namedFolders(folders)){
-        const key = folderKeyIn(index.exact, folder)
+        const key = folderKeyOf(index, 'exact', folder)
         if(key !== null)
             return { entries: [index.exact.get(key)], possibly: false }
     }
     if(namedFolders(folders).length === 0){
         for(const folder of folders.filter(folder => !isRootFolder(folder))){
-            const key = folderKeyIn(index.exact, folderName(folder))
+            const key = folderKeyOf(index, 'exact', folderName(folder))
             if(key !== null)
                 return { entries: [index.exact.get(key)], possibly: true }
         }
@@ -1072,20 +1083,21 @@ function loadCredits({ shipped = SHIPPED_MAP, sheetMap = SHEET_MAP, overrides = 
         const isReverb = row => row.kind === 'reverbnation'
         return mergeRows(readRows(shipped).filter(isReverb), updates.rows.filter(isReverb)).rows
     }
-    return { map, index: indexMap(map), channels, trends: null, creditFiles, reverbRows, reverbRowsAt: null }
+    return { map, index: indexMap(map), channels, trends: null, creditFiles, reverbRows, reverbRowsAt: null, pklzCredits: new Map() }
 }
 
-/*
- * { pklzPath, pklzName, matchedFile } -> {
- *   found, fingerprinters: [who made it, as shown], scrapers: [who scraped
- *   the songs of a ReverbNation pklz], suggesters: [names], how,
- *   possibly: the fingerprinters are only a guess,
- *   from, scrapedFrom, suggestedFrom: where each comes from (SOURCES), null
- *   when unknown
- * }
- */
-function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile = null }, shards = new Map()){
-    const name = basename(String(pklzPath || pklzName || ''))
+// The credits of a pklz itself, whatever the song: from its lines in the
+// credits map, or else from its folders and its name. Worked out once for each
+// pklz: a search has many songs from the same one.
+// listed: the map has a line for its name.
+function pklzCredit(loaded, pklzPath, name){
+    const key = `${pklzPath || ''}\u0000${name}`
+    if(!loaded.pklzCredits.has(key))
+        loaded.pklzCredits.set(key, resolvePklz(loaded, pklzPath, name))
+    return loaded.pklzCredits.get(key)
+}
+
+function resolvePklz(loaded, pklzPath, name){
     // "1.pklz", "10_5.pklz": only its folders can say whose it is.
     const numbered = isNumberOnly(name)
     let how = 'map'
@@ -1093,31 +1105,7 @@ function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile =
     // ("240252-1.pklz" is @240252); no copies, no sheet name patterns.
     const own = name && numbered ? loaded.index.files.get(nameKey(name)) : null
     let entries = !name ? [] : numbered ? (own ? [own] : []) : findInMap(loaded.index, name)
-    // A merged shard: credited as the pklz its track came from would be,
-    // name, folders and all. Several of them give what they agree on.
-    if(entries.length === 0 && pklzPath && matchedFile){
-        if(!shards.has(pklzPath))
-            shards.set(pklzPath, readMergeSources(pklzPath))
-        const origins = (shards.get(pklzPath)?.get(matchedFile) || [])
-            .map(origin => join(consts.DATABASE_FOLDER, ...origin.split(/[\\/]+/)))
-            .filter(origin => origin !== pklzPath)
-        if(origins.length > 0){
-            const found = origins.map(origin => resolveCredit(loaded, { pklzPath: origin, pklzName: basename(origin), matchedFile }, shards))
-            const fingerprinters = sharedNames(found.map(credit => credit.fingerprinters))
-            const scrapers = sharedNames(found.map(credit => credit.scrapers))
-            const suggesters = agreedNames(found.map(credit => credit.suggesters))
-            const any = fingerprinters.length > 0 || scrapers.length > 0 || suggesters.length > 0
-            const one = list => list.length > 0 && list.every(source => source === list[0]) ? list[0] : null
-            return {
-                found: any, fingerprinters, scrapers, suggesters, how: any ? 'shard' : null,
-                possibly: fingerprinters.length > 0 && found.some(credit => credit.possibly),
-                reverbnation: found.every(credit => credit.reverbnation),
-                from: fingerprinters.length > 0 ? one(found.map(credit => credit.from)) : null,
-                scrapedFrom: scrapers.length > 0 ? one(found.map(credit => credit.scrapedFrom)) : null,
-                suggestedFrom: suggesters.length > 0 ? one(found.map(credit => credit.suggestedFrom)) : null
-            }
-        }
-    }
+    const listed = entries.length > 0
     let possibly = false
     if(entries.length === 0 && numbered){
         const found = findNumberedInFolders(loaded.index, foldersOf(pklzPath))
@@ -1184,6 +1172,47 @@ function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile =
             break
         }
     }
+    return { listed, credit, how, possibly, from, suggestedFrom }
+}
+
+/*
+ * { pklzPath, pklzName, matchedFile } -> {
+ *   found, fingerprinters: [who made it, as shown], scrapers: [who scraped
+ *   the songs of a ReverbNation pklz], suggesters: [names], how,
+ *   possibly: the fingerprinters are only a guess,
+ *   from, scrapedFrom, suggestedFrom: where each comes from (SOURCES), null
+ *   when unknown
+ * }
+ */
+function resolveCredit(loaded, { pklzPath = null, pklzName = null, matchedFile = null }, shards = new Map()){
+    const name = basename(String(pklzPath || pklzName || ''))
+    const pklz = pklzCredit(loaded, pklzPath, name)
+    // A merged shard: credited as the pklz its track came from would be,
+    // name, folders and all. Several of them give what they agree on.
+    if(!pklz.listed && pklzPath && matchedFile){
+        if(!shards.has(pklzPath))
+            shards.set(pklzPath, readMergeSources(pklzPath))
+        const origins = (shards.get(pklzPath)?.get(matchedFile) || [])
+            .map(origin => join(consts.DATABASE_FOLDER, ...origin.split(/[\\/]+/)))
+            .filter(origin => origin !== pklzPath)
+        if(origins.length > 0){
+            const found = origins.map(origin => resolveCredit(loaded, { pklzPath: origin, pklzName: basename(origin), matchedFile }, shards))
+            const fingerprinters = sharedNames(found.map(credit => credit.fingerprinters))
+            const scrapers = sharedNames(found.map(credit => credit.scrapers))
+            const suggesters = agreedNames(found.map(credit => credit.suggesters))
+            const any = fingerprinters.length > 0 || scrapers.length > 0 || suggesters.length > 0
+            const one = list => list.length > 0 && list.every(source => source === list[0]) ? list[0] : null
+            return {
+                found: any, fingerprinters, scrapers, suggesters, how: any ? 'shard' : null,
+                possibly: fingerprinters.length > 0 && found.some(credit => credit.possibly),
+                reverbnation: found.every(credit => credit.reverbnation),
+                from: fingerprinters.length > 0 ? one(found.map(credit => credit.from)) : null,
+                scrapedFrom: scrapers.length > 0 ? one(found.map(credit => credit.scrapedFrom)) : null,
+                suggestedFrom: suggesters.length > 0 ? one(found.map(credit => credit.suggestedFrom)) : null
+            }
+        }
+    }
+    let { credit, how, possibly, from, suggestedFrom } = pklz
     const fromOverrides = Boolean(credit.own)
     if(isReverbPklz(name))
         return reverbCredit(loaded, { credit, pklzPath, name, matchedFile })
@@ -1304,15 +1333,21 @@ function reverbCredit(loaded, { credit, pklzPath, name, matchedFile }){
 }
 
 // What prepareCredits() hands to werzatsong.js. Results are kept per pklz and
-// song path: a search reports the same pklz many times.
+// song path: a search reports the same pklz many times. At most
+// CREDITS_KEPT of them, so a search with millions of matches does not fill the
+// memory with them.
+const CREDITS_KEPT = 200_000
 function creditsLookup(loaded){
     const known = new Map()
     const shards = new Map()
     return {
         lookup({ pklzPath = null, pklzName = null, matchedFile = null }){
             const key = `${pklzPath || pklzName}\u0000${matchedFile || ''}`
-            if(!known.has(key))
+            if(!known.has(key)){
+                if(known.size >= CREDITS_KEPT)
+                    known.clear()
                 known.set(key, resolveCredit(loaded, { pklzPath, pklzName, matchedFile }, shards))
+            }
             return known.get(key)
         }
     }
@@ -1731,8 +1766,9 @@ function resultFiles(folder){
 
 /*
  * Fills in the unknown credits of every result file in a folder (and the
- * folders in it). Returns { exists, files, lines, checked }: how many files
- * and lines changed, and how many credit lines were looked at.
+ * folders in it). Returns { exists, files, lines, checked, failed }: how many
+ * files and lines changed, how many credit lines were looked at, and how many
+ * files could not be filled in.
  */
 function fillLogCredits(folder, lookup){
     if(!existsSync(folder))
@@ -1742,10 +1778,13 @@ function fillLogCredits(folder, lookup){
     let checked = 0
     let failed = 0
     for(const path of resultFiles(folder)){
-        let text
-        try { text = readFileSync(path, 'utf-8') }
-        catch { continue }
-        const result = fillCredits(text, lookup)
+        // One file that can't be read or understood leaves the others to fill.
+        let result
+        try { result = fillCredits(readFileSync(path, 'utf-8'), lookup) }
+        catch {
+            failed += 1
+            continue
+        }
         checked += result.checked
         if(result.filled === 0)
             continue

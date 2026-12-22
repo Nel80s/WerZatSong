@@ -125,6 +125,7 @@ const { findSearchFolder, isFolder, isMerged, listPklz, partsInside, shownFolder
 const { escapeMarkdown, inlineCode } = require('./utils/discord')
 const { appendLogLine, generateUnique, maskKey, sleep, splitCommand, trimExtension } = require('./utils/helpers')
 const { databaseFolders, folderFromArgument, isInside, makeFolder, moveSearched, moveTarget, readInputFolder, removeEmptyFolders } = require('./utils/input')
+const { readLines } = require('./utils/lines')
 const { editDistance, moveModes, moveWords, readyToMove, typedMoveWords } = require('./utils/moving')
 const runLock = require('./utils/lock')
 const { empty, exit, info, success, warning } = require('./utils/messages')
@@ -866,6 +867,22 @@ function runToolLines(command, args, onLine){
     })
 }
 
+// What a search script answers: the last line it prints, as JSON. field is one
+// that only the answer has, not the lines before it. A script that fails after
+// its answer, while it ends, has answered all the same.
+async function scriptAnswer(search, field){
+    const lastLine = stdout => JSON.parse(String(stdout || '').trim().split('\n').pop())
+    try { return lastLine((await search).stdout) }
+    catch(error){
+        let answer = null
+        try { answer = lastLine(error.stdout) }
+        catch { /* it failed before it had an answer */ }
+        if(answer?.[field] === undefined)
+            throw error
+        return answer
+    }
+}
+
 // Bounded-concurrency pool. Preserves input order in the returned array and
 // never rejects as long as `worker` handles its own errors.
 async function runPool(items, limit, worker){
@@ -879,6 +896,14 @@ async function runPool(items, limit, worker){
     })
     await Promise.all(lanes)
     return results
+}
+
+// Takes a file or folder of temp/ away. One that is still held (on Windows, a
+// virus scanner can hold a file that was just written) stays, and the search
+// goes on: the next one empties temp/.
+function dropTemp(path){
+    try { rmSync(path, { recursive: true, force: true }) }
+    catch { /* see above */ }
 }
 
 // Streaming SHA-1 of a file's contents (cache key ingredient).
@@ -1378,6 +1403,16 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
             // fingerprint only when its name ends in exactly that, and tries
             // to decode anything else, ".AFPT" included, as audio.
             const target = join(consts.PRECOMPUTED_FOLDER, `${trimExtension(searchName(precomputedFile))}.afpt`)
+            const copyAs = path => {
+                try {
+                    copyFileSync(source, path)
+                    return true
+                }
+                catch(error){
+                    warning(t('copy_failed', { file: precomputedFile, name: basename(path), error: error.message }), Mode.AUDFPRINT)
+                    return false
+                }
+            }
             if(peaks){
                 // audfprint precompute names the fingerprint after the peak
                 // file, and reads a file as peaks only when its name ends in
@@ -1388,14 +1423,15 @@ async function generateFiles(env, trimSeconds, shifts, modes, audioFiles, precom
                 let peakFile = source
                 if(extname(precomputedFile) !== '.afpk' || searchName(precomputedFile) !== basename(precomputedFile) || source.length >= LONG_PATH){
                     peakFile = join(consts.PROCESSED_FOLDER, `${trimExtension(searchName(precomputedFile))}.afpk`)
-                    copyFileSync(source, peakFile)
+                    if(!copyAs(peakFile))
+                        return null
                 }
                 if(await precomputeFile(env.PYTHON_COMMAND, peakFile, shifts, precomputedFile) === null)
                     return null
                 info(t('afpk_converted', { file: precomputedFile, afpt: basename(target), audfprint: Mode.AUDFPRINT }), Mode.AUDFPRINT)
             }
-            else
-                copyFileSync(source, target)
+            else if(!copyAs(target))
+                return null
             return target
         })
         prepared.forEach((target, index) => {
@@ -1441,12 +1477,20 @@ function createMatchLog(basename, matches, head){
     return resultsFile
 }
 
+// The result file of a song in another mode, or null, with a warning, when it
+// can't be written: the match still goes to the console and to Discord.
 function createResultsLog(basename, mode, content){
-    if(!existsSync(RESULTS_FOLDER))
-        mkdirSync(RESULTS_FOLDER)
     const resultsFile = join(RESULTS_FOLDER, `${basename}.${mode}.txt`)
-    writeFileSync(resultsFile, content)
-    return resultsFile
+    try {
+        if(!existsSync(RESULTS_FOLDER))
+            mkdirSync(RESULTS_FOLDER)
+        writeFileSync(resultsFile, content)
+        return resultsFile
+    }
+    catch(error){
+        warning(t('result_log_write_failed', { mode, file: basename, error: error.message }), mode)
+        return null
+    }
 }
 
 // The folder of the database --folder or --merge names (see
@@ -1747,7 +1791,9 @@ function codeBlockMessage(header, body, { entries = false } = {}){
             // does this). Cutting on a line boundary would leave the message
             // with no body at all, so this one gets cut mid-line instead.
             const notice = `\n${t('webhook_truncated_one_line')}`
-            kept.push(lines[0].slice(0, Math.max(0, room - notice.length)))
+            // Never between the two halves of an emoji: Discord turns down a
+            // message with one of them alone.
+            kept.push(lines[0].slice(0, Math.max(0, room - notice.length)).replace(/[\uD800-\uDBFF]$/, ''))
             text = `${kept[0]}${notice}`
         }
         else
@@ -1904,8 +1950,7 @@ async function resultGroups(){
         })
         buffered = 0
     }
-    const lines = readline.createInterface({ input: createReadStream(consts.RESULTS_FILE, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
+    for await(const line of readLines(consts.RESULTS_FILE)){
         let record = null
         try { record = line.startsWith('{') ? JSON.parse(line) : null }
         catch { record = null }
@@ -1927,8 +1972,7 @@ async function resultGroups(){
 async function readGroup(file){
     const songs = new Map()
     let unreadable = 0
-    const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
+    for await(const line of readLines(file)){
         let record = null
         try { record = line.startsWith('{') ? JSON.parse(line) : null }
         catch { record = null }
@@ -2254,7 +2298,9 @@ function appendSummary(text){
 
 // The answer of another mode for a song, in !summary as in its own file.
 function summaryModeAnswer(mode, fileBasename, text, resultsFile){
-    appendSummary(`--- [${mode}] ${fileBasename} ---\n${String(text).trimEnd()}\n\n(${t('summary_results_file', { file: basename(resultsFile) })})\n`)
+    const ownFile = resultsFile ? `\n(${t('summary_results_file', { file: basename(resultsFile) })})\n` : ''
+    try { appendSummary(`--- [${mode}] ${fileBasename} ---\n${String(text).trimEnd()}\n${ownFile}`) }
+    catch(error){ warning(t('result_log_write_failed', { mode, file: fileBasename, error: error.message }), mode) }
 }
 
 /*
@@ -2323,7 +2369,7 @@ class SongSpool {
     remove(){
         try { closeSync(this.fd) }
         catch { /* already closed */ }
-        rmSync(this.path, { force: true })
+        dropTemp(this.path)
     }
 }
 
@@ -2408,7 +2454,8 @@ class MatchSpool {
             if(end - start > 1){
                 const keys = new Map(order.slice(start, end).map(index => [index, this.key(index)]))
                 const run = order.slice(start, end).sort((a, b) => keys.get(a) < keys.get(b) ? -1 : keys.get(a) > keys.get(b) ? 1 : a - b)
-                order.splice(start, run.length, ...run)
+                for(const [at, index] of run.entries())
+                    order[start + at] = index
             }
             start = end
         }
@@ -2418,7 +2465,7 @@ class MatchSpool {
     remove(){
         try { closeSync(this.fd) }
         catch { /* already closed */ }
-        rmSync(this.path, { force: true })
+        dropTemp(this.path)
     }
 }
 
@@ -2536,8 +2583,7 @@ async function summaryAttachments(path){
         blockBytes = 0
         cutting = false
     }
-    const lines = readline.createInterface({ input: createReadStream(path, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
+    for await(const line of readLines(path)){
         const blockStart = line.startsWith('--- [')
         if(blockStart){
             endEntry()
@@ -2595,7 +2641,7 @@ async function sendSummaryWebhook(env, songs, total){
         if(await postWebhook(env.WEBHOOK_URL, content, file))
             sent += 1
         if(file !== summaryFiles.summary)
-            rmSync(file, { force: true })
+            dropTemp(file)
     }
     if(sent === attachments.length)
         success(t('summary_webhook_sent', { mode: Mode.AUDFPRINT, count: matched.length }), Mode.AUDFPRINT)
@@ -2671,7 +2717,11 @@ async function createAudfprintLogs(env, queryFiles = [], unsearched = { failed: 
                 const song = queryName(inputBasename)
                 for(const match of matches)
                     giveCredits(match)
-                const logFile = createMatchLog(inputBasename, matches, legend)
+                // A file that can't be written costs that file: the song is still
+                // counted and posted, and so are the songs after it.
+                let logFile = `${inputBasename}.${Mode.AUDFPRINT}.txt`
+                try { logFile = createMatchLog(inputBasename, matches, legend) }
+                catch(error){ warning(t('result_log_write_failed', { mode: Mode.AUDFPRINT, file: inputBasename, error: error.message }), Mode.AUDFPRINT) }
                 const high = matches.filter(match => MATCH_LABELS.has(match.confidence))
                 if(high.length > 0 && spools.songs){
                     spools.songs.add(inputBasename, `--- [${Mode.AUDFPRINT}] ${cleanText(song)} ---\n`)
@@ -2697,11 +2747,16 @@ async function createAudfprintLogs(env, queryFiles = [], unsearched = { failed: 
                     // to be cut. The message itself carries the entries alone:
                     // the legend would crowd out the matches inside 2000
                     // characters. It stays in the file of the song either way.
-                    writeFileSync(tempFile, `${legend}${buildMatchReport(high)}`, 'utf-8')
+                    let attachment = tempFile
+                    try { writeFileSync(tempFile, `${legend}${buildMatchReport(high)}`, 'utf-8') }
+                    catch(error){
+                        attachment = null
+                        warning(t('report_attachment_write_failed', { file: inputBasename, error: error.message }), Mode.AUDFPRINT)
+                    }
                     await sendMatchWebhook(env, Mode.AUDFPRINT, song,
-                        buildMatchReport(high, { short: true }), tempFile,
+                        buildMatchReport(high, { short: true }), attachment,
                         { announce: CONSOLE_LABELS.has(best.confidence), entries: logStyle === 'verbose' })
-                    unlinkSync(tempFile)
+                    dropTemp(tempFile)
                 }
                 else
                     // Candidates came back, but none cleared the confidence
@@ -2709,7 +2764,7 @@ async function createAudfprintLogs(env, queryFiles = [], unsearched = { failed: 
                     await sendNoMatchWebhook(env, Mode.AUDFPRINT, song, gapNote)
             }
         }
-        rmSync(RESULT_GROUPS_FOLDER, { recursive: true, force: true })
+        dropTemp(RESULT_GROUPS_FOLDER)
         if(unreadable > 0)
             warning(t('results_lines_unreadable', { count: unreadable, file: basename(consts.RESULTS_FILE) }), Mode.AUDFPRINT)
 
@@ -2730,28 +2785,36 @@ async function createAudfprintLogs(env, queryFiles = [], unsearched = { failed: 
 
         if(!summaryFiles)
             startSummaryFiles({ modes: [Mode.AUDFPRINT], discord: Boolean(env.WEBHOOK_URL) })
-        if(spools.songs)
-            spools.songs.appendTo(summaryFiles.summary)
-        else if(spools.strongest.count > 0){
-            const fd = openSync(summaryFiles.summary, 'a')
-            try {
-                let chunk = `--- [${Mode.AUDFPRINT}] ${t('summary_strongest_title', { count: spools.strongest.count })} ---\n`
-                spools.strongest.order().forEach((index, at) => {
-                    chunk += `${at > 0 ? entrySeparator() : ''}${spools.strongest.entry(index)}`
-                    if(chunk.length >= SUMMARY_CHUNK_BYTES){
-                        writeFileSync(fd, chunk)
-                        chunk = ''
-                    }
-                })
-                writeFileSync(fd, chunk)
-            }
-            finally {
-                closeSync(fd)
-            }
+        // A file that can't be added to (a table open in Excel, say) leaves the
+        // others and the summary message as they are.
+        const addTo = (file, add) => {
+            try { add(file) }
+            catch(error){ warning(t('summary_file_write_failed', { file: basename(file), error: error.message }), Mode.AUDFPRINT) }
         }
-        appendSummary(summaryCoverage(unsearched, summary))
-        spools.high.appendTo(summaryFiles.high)
-        spools.low.appendTo(summaryFiles.low)
+        addTo(summaryFiles.summary, file => {
+            if(spools.songs)
+                spools.songs.appendTo(file)
+            else if(spools.strongest.count > 0){
+                const fd = openSync(file, 'a')
+                try {
+                    let chunk = `--- [${Mode.AUDFPRINT}] ${t('summary_strongest_title', { count: spools.strongest.count })} ---\n`
+                    spools.strongest.order().forEach((index, at) => {
+                        chunk += `${at > 0 ? entrySeparator() : ''}${spools.strongest.entry(index)}`
+                        if(chunk.length >= SUMMARY_CHUNK_BYTES){
+                            writeFileSync(fd, chunk)
+                            chunk = ''
+                        }
+                    })
+                    writeFileSync(fd, chunk)
+                }
+                finally {
+                    closeSync(fd)
+                }
+            }
+            appendSummary(summaryCoverage(unsearched, summary))
+        })
+        addTo(summaryFiles.high, file => spools.high.appendTo(file))
+        addTo(summaryFiles.low, file => spools.low.appendTo(file))
         const total = summary.length
         if(!perSong)
             await sendSummaryWebhook(env, summary, total)
@@ -3067,10 +3130,9 @@ async function musicbrainz(env, file, extension, duration){
         // with "-" for an option of its own, so an input file whose name starts
         // with one ("-abc.mp3") would arrive as --file true and crash the script.
         await runTool(env.NODE_COMMAND, [consts.FPCALC_SCRIPT, `--file=${file}`, `--extension=${extension}`])
-        const { stdout } = await runToolLines(env.NODE_COMMAND, [consts.MUSICBRAINZ_SCRIPT, `--file=${fileBasename}`, `--duration=${duration}`,
+        const answer = await scriptAnswer(runToolLines(env.NODE_COMMAND, [consts.MUSICBRAINZ_SCRIPT, `--file=${fileBasename}`, `--duration=${duration}`,
             `--min-score=${MUSICBRAINZ_MIN_SCORE}`, `--key-index=${musicbrainzKeyIndex}`, `--log=${searchLog(MUSICBRAINZ_DEBUG_LOG)}`],
-        line => announceMusicbrainz(env, line, fileBasename))
-        const answer = JSON.parse(stdout.trim().split('\n').pop())
+        line => announceMusicbrainz(env, line, fileBasename)), 'matches')
         musicbrainzKeyIndex = answer.keyIndex
         if(answer.noKeysLeft)
             musicbrainzStopped = true
@@ -3161,8 +3223,8 @@ const AUDIOTAG_KEY_ERRORS = new Set(['NO_CREDIT', 'KEY_REJECTED'])
 const AUDIOTAG_FILE_ERRORS = new Set(['TOO_SHORT', 'BAD_AUDIO'])
 
 function searchLog(name){
-    if(!existsSync(RESULTS_FOLDER))
-        mkdirSync(RESULTS_FOLDER)
+    try { mkdirSync(RESULTS_FOLDER, { recursive: true }) }
+    catch { /* appendLogLine leaves out what it can't write */ }
     return join(RESULTS_FOLDER, name)
 }
 
@@ -3436,7 +3498,7 @@ async function audiotag(env, file){
     }
     finally {
         if(upload && upload !== file)
-            rmSync(upload, { force: true })
+            dropTemp(upload)
     }
 }
 
@@ -3503,7 +3565,7 @@ function announceShazam(line, file){
     const then = entry.next.length > 0
         ? t('shazam_pause_then', { pauses: entry.next.map(seconds => `${seconds} s`).join(', ') })
         : t('shazam_pause_last')
-    const text = entry.reason === 'rate limited' ? 'shazam_pause_limited' : 'shazam_pause_no_answer'
+    const text = { 'rate limited': 'shazam_pause_limited', unreachable: 'shazam_pause_unreachable' }[entry.reason] || 'shazam_pause_no_answer'
     const span = Number.isFinite(entry.span) ? ` ${t('shazam_span', { parts: entry.burst, span: entry.span })}` : ''
     warning(t(text, { file, seconds: entry.pause, timeout: entry.timeout, then }) + span, Mode.SHAZAM)
 }
@@ -3515,13 +3577,12 @@ async function shazam(env, file){
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
         await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
         const { SHAZAM_MAX_WINDOWS: maxWindows, SHAZAM_GIVE_UP_AFTER: giveUpAfter } = shazamSettings || readShazamSettings(env)
-        const { stdout } = await runToolLines(env.PYTHON_COMMAND,
+        const answer = await scriptAnswer(runToolLines(env.PYTHON_COMMAND,
             [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,
                 ...(shazamSpan > 0 ? ['--span', String(shazamSpan)] : []),
                 ...(maxWindows !== null ? ['--max-windows', String(maxWindows)] : []),
                 ...(giveUpAfter !== null ? ['--give-up-after', String(giveUpAfter)] : [])],
-            line => announceShazam(line, fileBasename))
-        const answer = JSON.parse(stdout.trim().split('\n').pop())
+            line => announceShazam(line, fileBasename)), 'windows')
         if(Number.isFinite(answer.span))
             shazamSpan = answer.span
         appendLogLine(searchLog(SHAZAM_ACTIVITY_LOG), {
@@ -3561,7 +3622,7 @@ async function shazam(env, file){
         }
         if(answer.stopped){
             shazamStopped = true
-            const text = answer.stopped === 'rate limited' ? 'shazam_rate_limited' : 'shazam_stopped_no_answer'
+            const text = { 'rate limited': 'shazam_rate_limited', unreachable: 'shazam_stopped_unreachable' }[answer.stopped] || 'shazam_stopped_no_answer'
             warning(t(text, { file: fileBasename, seconds: answer.waited, timeout: answer.timeout }), Mode.SHAZAM)
         }
     }
@@ -3575,7 +3636,7 @@ async function shazam(env, file){
             warning(t('search_failed', { mode: Mode.SHAZAM, file: fileBasename, error: toolError(error) }), Mode.SHAZAM)
     }
     finally {
-        rmSync(wav, { force: true })
+        dropTemp(wav)
     }
 }
 

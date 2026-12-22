@@ -58,13 +58,14 @@
 const dotenv = require('dotenv')
 const { spawn } = require('node:child_process')
 const cluster = require('node:cluster')
-const { appendFileSync, closeSync, createReadStream, existsSync, ftruncateSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
+const { appendFileSync, closeSync, existsSync, ftruncateSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const readline = require('node:readline')
 const { hideBin } = require('yargs/helpers')
 const yargs = require('yargs/yargs')
 const consts = require('../utils/consts')
 const { t } = require('../utils/i18n')
+const { readLines } = require('../utils/lines')
 
 // WerZatSong's own .env, wherever it is started from.
 dotenv.config({ path: consts.ENV_FILE })
@@ -301,8 +302,7 @@ async function appendMatches(resultsFile, basenameFingerprint, results, fingerpr
         pairs = new Map()
     }
     try {
-        const lines = readline.createInterface({ input: createReadStream(resultsFile, { encoding: 'utf-8' }), crlfDelay: Infinity })
-        for await(const line of lines){
+        for await(const line of readLines(resultsFile)){
             if(!line.startsWith('{'))
                 continue
             let parsed

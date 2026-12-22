@@ -235,6 +235,14 @@ async function attemptPost(url, content, filePath){
                 }
                 if(statusCode === 429)
                     waitMs = await rateLimitWait(headers, body)
+                else if(statusCode === 413 && attachment){
+                    // The file is over the server's limit: the message goes out
+                    // without it. Not one of the retries.
+                    await discard(body)
+                    attachment = null
+                    attempt -= 1
+                    continue
+                }
                 else if(statusCode === 400){
                     if(!await turnedDown(body))
                         return false
