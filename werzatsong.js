@@ -125,6 +125,7 @@ const { findSearchFolder, isFolder, isMerged, listPklz, partsInside, shownFolder
 const { escapeMarkdown, inlineCode } = require('./utils/discord')
 const { appendLogLine, generateUnique, maskKey, sleep, splitCommand, trimExtension } = require('./utils/helpers')
 const { databaseFolders, folderFromArgument, isInside, makeFolder, moveSearched, moveTarget, readInputFolder, removeEmptyFolders } = require('./utils/input')
+const { readLines } = require('./utils/lines')
 const { editDistance, moveModes, moveWords, readyToMove, typedMoveWords } = require('./utils/moving')
 const runLock = require('./utils/lock')
 const { empty, exit, info, success, warning } = require('./utils/messages')
@@ -1904,8 +1905,7 @@ async function resultGroups(){
         })
         buffered = 0
     }
-    const lines = readline.createInterface({ input: createReadStream(consts.RESULTS_FILE, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
+    for await(const line of readLines(consts.RESULTS_FILE)){
         let record = null
         try { record = line.startsWith('{') ? JSON.parse(line) : null }
         catch { record = null }
@@ -1927,8 +1927,7 @@ async function resultGroups(){
 async function readGroup(file){
     const songs = new Map()
     let unreadable = 0
-    const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
+    for await(const line of readLines(file)){
         let record = null
         try { record = line.startsWith('{') ? JSON.parse(line) : null }
         catch { record = null }
@@ -2536,8 +2535,7 @@ async function summaryAttachments(path){
         blockBytes = 0
         cutting = false
     }
-    const lines = readline.createInterface({ input: createReadStream(path, { encoding: 'utf-8' }), crlfDelay: Infinity })
-    for await(const line of lines){
+    for await(const line of readLines(path)){
         const blockStart = line.startsWith('--- [')
         if(blockStart){
             endEntry()
