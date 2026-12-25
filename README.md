@@ -12,9 +12,7 @@
 [![Open issues](https://img.shields.io/github/issues/Nel80s/WerZatSong?style=flat-square&label=open%20issues)](https://github.com/Nel80s/WerZatSong/issues)
 
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
-![Rust](https://img.shields.io/badge/Rust-required-000000?style=flat-square&logo=rust&logoColor=white)
-![C++ Build Tools](https://img.shields.io/badge/C%2B%2B%20build%20tools-required-00599C?style=flat-square&logo=cplusplus&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FFmpeg](https://img.shields.io/badge/FFmpeg-required-007808?style=flat-square&logo=ffmpeg&logoColor=white)
 ![Results on Discord](https://img.shields.io/badge/results-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)
@@ -73,6 +71,7 @@ WerZatSong works on Windows, macOS and Linux, in English, French, Italian and Po
   - [Activity logs](#activity-logs)
   - [Audfprint labels](#audfprint-labels)
   - [How an Audfprint entry reads](#how-an-audfprint-entry-reads)
+  - [After a match](#after-a-match)
   - [The files of the whole search](#the-files-of-the-whole-search)
   - [Audfprint on Discord](#audfprint-on-discord)
 - [PKLZ credits](#pklz-credits)
@@ -107,11 +106,11 @@ WerZatSong works on Windows, macOS and Linux, in English, French, Italian and Po
 
 ### The first time
 
-1. **Install** Rust, the C++ build tools, Node.js 20 or newer, Python 3.13 or newer and FFmpeg ([step 1](#1-install-the-programs-werzatsong-needs)).
+1. **Install** Node.js 22 or newer, Python 3.13 or newer and FFmpeg ([step 1](#1-install-the-programs-werzatsong-needs)).
 2. **Download** WerZatSong, unzip it, open a terminal in its folder and type `npm install`, then `pip install -r requirements.txt` ([step 2](#2-download-and-install-werzatsong)).
 3. **Get** a Discord webhook for the results, and the free keys of the Audiotag and MusicBrainz modes. This step is optional ([step 3](#3-optional-get-a-discord-webhook-and-the-api-keys)).
-4. **Start** WerZatSong once with the modes wanted, for example `node werzatsong.js --audfprint --shazam`, and paste what it asks for ([step 4](#4-first-start)).
-5. **Download** the fingerprint database from wzs.cosine.club into the `database` folder, for the Audfprint mode ([step 5](#5-add-the-fingerprint-database)).
+4. **Start** WerZatSong once with the modes wanted, for example `node werzatsong.js --audfprint --shazam`, and paste what it asks for, or press Enter to go on without Discord ([step 4](#4-first-start)).
+5. **Download** the fingerprint database from wzs.cosine.club and unzip it into the `database` folder, for the Audfprint mode ([step 5](#5-add-the-fingerprint-database)).
 
 ### Every search
 
@@ -128,59 +127,50 @@ WerZatSong works on Windows, macOS and Linux, in English, French, Italian and Po
 
 ### 1. Install the programs WerZatSong needs
 
-WerZatSong needs these free programs. Rust and the C++ build tools come first, because some Python packages are built on the computer while they install. Without these two, `pip install` in step 2 stops with errors.
+WerZatSong needs these free programs:
 
 | Program | What it's for |
 |---|---|
-| [**Rust**](https://www.rust-lang.org/tools/install) | Builds the Python packages written in Rust, Shazam's among them, while they install |
-| **C++ build tools** | Build the Python packages written in C or C++ while they install |
-| [**Node.js**](https://nodejs.org) 20 or newer (the **LTS** version) | Runs WerZatSong itself |
+| [**Node.js**](https://nodejs.org) 22 or newer (the **LTS** version) | Runs WerZatSong itself |
 | [**Python**](https://www.python.org/downloads) 3.13 or newer | Runs the fingerprinting and the Shazam mode |
 | [**FFmpeg**](https://ffmpeg.org/download.html) | Reads and trims the audio files |
 
 The quickest way on **Windows** is to open **Command Prompt** (press the Windows key, type `cmd`, press Enter) and type these one at a time:
 
 ```
-winget install Rustlang.Rustup
-winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 winget install OpenJS.NodeJS.LTS
-winget install Python.Python.3.13
+winget install Python.Python.3.14
 winget install Gyan.FFmpeg
 ```
 
-The second command installs the C++ build tools with **"Desktop development with C++"** and takes a while. Restart the computer once all five are done.
+Typing the same commands again later updates the programs, which is worth doing now and then: FFmpeg and Python get security fixes, and FFmpeg opens files that come from strangers.
 
-On **macOS**, the first command installs the C++ build tools, and the second one installs the rest with [Homebrew.](https://brew.sh) The first one opens a window that asks to confirm: the second one goes after it has finished.
+Windows on ARM processors (like Snapdragon laptops) also needs Rust and the C++ build tools, explained in *Installing them by hand* below, because some Python packages have no ready-made version for it.
+
+On **macOS**, [Homebrew](https://brew.sh) installs them:
 
 ```
-xcode-select --install
-brew install rust node python@3.13 ffmpeg
+brew install node python@3.14 ffmpeg
 ```
 
 On **Linux**, the distribution's package manager installs them:
 
 | Distribution | Command |
 |---|---|
-| Debian, Ubuntu, Mint | `sudo apt install build-essential python3-dev nodejs npm python3 python3-pip python3-venv ffmpeg` |
-| Fedora (FFmpeg comes from RPM Fusion) | `sudo dnf install gcc gcc-c++ python3-devel nodejs npm python3 python3-pip ffmpeg` |
-| Arch, Manjaro | `sudo pacman -S base-devel nodejs npm python python-pip ffmpeg` |
+| Debian, Ubuntu, Mint | `sudo apt install nodejs npm python3 python3-pip python3-venv ffmpeg` |
+| Fedora (FFmpeg comes from RPM Fusion) | `sudo dnf install nodejs npm python3 python3-pip ffmpeg` |
+| Arch, Manjaro | `sudo pacman -S nodejs npm python python-pip ffmpeg` |
 
 On Linux on ARM processors, like a Raspberry Pi, the MusicBrainz mode also needs `fpcalc` from Chromaprint, because WerZatSong comes with it only for 64-bit Intel and AMD processors. It installs with `sudo apt install libchromaprint-tools` (Debian, Ubuntu, Mint), `sudo dnf install chromaprint-tools` (Fedora) or `sudo pacman -S chromaprint` (Arch, Manjaro).
 
-Rust comes from [rust-lang.org](https://www.rust-lang.org/tools/install) on every distribution, with the command shown there:
-
-```
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
-
-Older releases may still come with Node.js older than 20 or Python older than 3.13. The versions are checked further down, and *Installing them by hand* shows how to get newer ones.
+Older releases may still come with Node.js older than 22 or Python older than 3.13. The versions are checked further down, and *Installing them by hand* shows how to get newer ones.
 
 <details>
 <summary><b>Installing them by hand</b></summary>
 
 <br>
 
-**Rust and the C++ build tools.** Rust's installer is on [rust-lang.org.](https://www.rust-lang.org/tools/install) On Windows, the C++ build tools are the [Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 or later: tick **"Desktop development with C++"** in the installer and restart the computer. On macOS, `xcode-select --install` in Terminal installs them, and on Linux the package manager does, as in the table above.
+**Rust and the C++ build tools.** Only needed on Windows on ARM processors, or when `pip install` in step 2 says that one of them is missing. Rust's installer is on [rust-lang.org.](https://www.rust-lang.org/tools/install) On Windows, the C++ build tools are the [Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 or later: tick **"Desktop development with C++"** in the installer and restart the computer. On macOS, `xcode-select --install` in Terminal installs them, and on Linux the package manager does (`build-essential` and `python3-dev` on Debian, Ubuntu and Mint, `gcc gcc-c++ python3-devel` on Fedora, `base-devel` on Arch and Manjaro).
 
 **Windows.** Download each program from the links above. In the Python installer, tick **"Add python.exe to PATH"** on the first screen. FFmpeg comes as a ZIP file without an installer: unzip it somewhere permanent (for example `C:\ffmpeg`) and add its `bin` folder to PATH:
 
@@ -190,14 +180,13 @@ Older releases may still come with Node.js older than 20 or Python older than 3.
 
 **macOS.** The Node.js and Python websites have installers (`.pkg` files) that put both on PATH by themselves. For FFmpeg, download a macOS build from the [FFmpeg website,](https://ffmpeg.org/download.html) unpack it and move the `ffmpeg` file into `/usr/local/bin` (the command `sudo mv ffmpeg /usr/local/bin/` in Terminal does it). If macOS blocks it the first time because it comes from an unidentified developer, allow it in **System Settings** → **Privacy & Security.**
 
-**Linux.** [nvm](https://github.com/nvm-sh/nvm) installs any version of Node.js without admin rights (`nvm install --lts`), and Python 3.13 comes from [python.org](https://www.python.org/downloads) or, on Ubuntu, from the [deadsnakes PPA.](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) For FFmpeg, the static builds linked from the [FFmpeg website](https://ffmpeg.org/download.html) work on any distribution: unpack one and move the `ffmpeg` file into `/usr/local/bin`.
+**Linux.** [nvm](https://github.com/nvm-sh/nvm) installs any version of Node.js without admin rights (`nvm install --lts`), and Python 3.14 comes from [python.org](https://www.python.org/downloads) or, on Ubuntu, from the [deadsnakes PPA.](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) For FFmpeg, the static builds linked from the [FFmpeg website](https://ffmpeg.org/download.html) work on any distribution: unpack one and move the `ffmpeg` file into `/usr/local/bin`.
 
 </details>
 
 Then open a **new** terminal window and type these one at a time. Each should print a version number:
 
 ```
-rustc --version
 node -v
 npm -v
 python --version
@@ -229,11 +218,11 @@ If one of them says *"is not recognized as an internal or external command"* (Wi
 
 It is usually one of these:
 
-**An error that mentions Rust.** Rust from [step 1](#1-install-the-programs-werzatsong-needs) is missing, or the terminal window was opened before it was installed. Install it as shown there, check it with `rustc --version` in a new terminal window, and type the `pip install` commands again.
+**An error that mentions Rust.** A Python package has no ready-made version for this computer and has to be built, which takes Rust. An old pip can also cause it, so type `python -m pip install --upgrade pip` and try again first. If the error stays, install Rust as shown in *Installing them by hand* in [step 1](#1-install-the-programs-werzatsong-needs), check it with `rustc --version` in a new terminal window, and type the `pip install` commands again.
 
 ![The error when Rust is missing](images/rust-error.png)
 
-**An error that mentions a C or C++ compiler, Microsoft Visual C++ or build tools.** The C++ build tools from [step 1](#1-install-the-programs-werzatsong-needs) are missing. Install them as shown there, restart the computer on Windows, and type the `pip install` commands again.
+**An error that mentions a C or C++ compiler, Microsoft Visual C++ or build tools.** A Python package has to be built here too, which takes the C++ build tools. Install them as shown in *Installing them by hand* in [step 1](#1-install-the-programs-werzatsong-needs), restart the computer on Windows, and type the `pip install` commands again.
 
 ![The error when the C++ build tools are missing](images/shazam-error.png)
 
@@ -275,9 +264,9 @@ The first search sets WerZatSong up. Type **one** of these commands, depending o
 | Both | `node werzatsong.js --audfprint --audiotag --musicbrainz --shazam` | the webhook URL, the Audiotag key and the AcoustID key |
 | Only the Audiotag key | `node werzatsong.js --audfprint --audiotag --shazam` | the webhook URL and the Audiotag key |
 | Only the AcoustID key | `node werzatsong.js --audfprint --musicbrainz --shazam` | the webhook URL and the AcoustID key |
-| None | `node werzatsong.js --audfprint --shazam` | the webhook URL |
+| None | `node werzatsong.js --audfprint --shazam --no-discord` | nothing |
 
-**To use WerZatSong without the Discord webhook either, add `--no-discord` to the chosen command: the webhook URL isn't asked for, and the results are saved only in the `logs` folder.**
+**To use WerZatSong without the Discord webhook, press Enter when it asks for one: the results of that search are saved only in the `logs` folder. With `--no-discord` in the command, or `NO_DISCORD=true` in the [settings file,](#the-settings-file-env) it isn't asked for at all.**
 
 WerZatSong creates the folders it needs (`input`, `database`, `logs` and a few working folders) and its [settings file,](#the-settings-file-env) then asks for what the command needs. To paste, press **Ctrl+V** or right-click in Command Prompt, **Cmd+V** in the macOS Terminal and **Ctrl+Shift+V** in most Linux terminals.
 
@@ -293,7 +282,11 @@ Then WerZatSong stops, since there is nothing to search yet: the `database` and 
 
 ### 5. Add the fingerprint database
 
-Only the Audfprint mode needs it. Download the database folders from [wzs.cosine.club](https://wzs.cosine.club) and put them, as they are, into the `database` folder (the files inside end in `.pklz`).
+Only the Audfprint mode needs it: `node werzatsong.js --shazam --no-discord` already searches with Shazam alone, without a database.
+
+1. Download files or folders of the database from [wzs.cosine.club.](https://wzs.cosine.club) A good first one is `watzatsong.zip` (1.4 GB), with recordings people posted on WatZatSong to find out what they are.
+2. **Unzip the ZIP files:** on Windows, right-click one and choose **Extract All.** WerZatSong only reads the `.pklz` files inside, not the ZIP itself.
+3. Put the unzipped folders into the `database` folder. The folders inside them can stay as they are.
 
 The whole database takes hundreds of gigabytes, and every search with Audfprint reads all of it, so it is much faster on an SSD than on an external or older hard drive. It doesn't have to be downloaded all at once: for many searches, a few PKLZ files of the right sources (the same genre, the same years) work just as well. File names usually say what a PKLZ file holds, and `--folder` searches a single folder of the database.
 
@@ -308,6 +301,8 @@ To keep the database somewhere else, like another drive, write that folder as `D
 ## Searching for songs
 
 1. **Put the songs into the `input` folder:** up to **30 audio files** per search, in MP3, FLAC, WAV, M4A, AAC, OGG, Opus, WMA or AIFF. Files under 5 seconds may not be searched properly, and simple file names, without rare symbols, work best.
+
+   WerZatSong searches audio files, not links: a song that is on YouTube or another website has to be saved as an audio file first.
 
    Songs in folders inside `input` are searched too, however deep, except for files and folders whose names start with a dot and folders named `searched`, where `--move-searched` puts the searched files.
 
@@ -389,7 +384,7 @@ To translate WerZatSong into another language, or to improve a translation, see 
 
 Every time it starts, WerZatSong asks for what it's missing:
 
-- the Discord webhook, when `.env` has none and the command has no `--webhook-link`;
+- the Discord webhook, when `.env` has none and the command has no `--webhook-link` (Enter goes on without Discord until the next start);
 - an API key, when its mode is in the command, `.env` has none and the command has no `--audiotag-key` or `--musicbrainz-key`.
 
 Two options change this:
@@ -636,7 +631,7 @@ The first line describes the match:
 | Field | Meaning |
 |---|---|
 | **LABEL** | How likely the match is (see the table above). |
-| **aligned** | The matching hashes that line up in time. This is the main evidence: more than 5 or 6 usually means a real match. |
+| **aligned** | The matching hashes that line up in time. This is the main evidence, but unrelated songs line up some by chance too, and more of them the higher **raw** is, so go by the label. |
 | **raw** | All the hashes the searched file and the match have in common, lined up or not. |
 | **cons%** | Aligned divided by raw. Unrelated files only reach a high share when raw is small, and the labels allow for that. |
 | **hits** | How many times the two files were found to line up. |
@@ -653,6 +648,16 @@ The second line is the matched song, with the path it had when it was fingerprin
 ```
 
 The layout counts for the song files, `!summary` and the Discord messages. In the compact layout the song files have no legend, and the one in `!summary` explains the line.
+
+### After a match
+
+Audfprint shows the name the matched file had when it was fingerprinted. Often it holds the artist and the title, but some sources name their files by number:
+
+| Name | What it is | Where to look |
+|---|---|---|
+| `WZS708014-solved.mp3` | A post on [WatZatSong](https://www.watzatsong.com), where people ask what a song is. `708014` is the number of the post, and `-solved` means that it got an answer | `https://www.watzatsong.com/en/name-that-tune/708014.html`, with the number of the match in place of `708014` |
+
+A match says that the recording is the same, not that its name is right. Lostwave songs are often uploaded under a nickname, and Shazam then answers with that nickname, so it's worth looking the name up before calling a song solved.
 
 ### The files of the whole search
 
@@ -1094,7 +1099,7 @@ Check the PKLZ file's row on the [Lostwave Fingerprints sheet](https://docs.goog
 
 <br>
 
-Python from python.org can't check secure connections until **Install Certificates.command** has run once: double-click it in the Python folder in **Applications** (for example **Python 3.13**), then search again. Homebrew's Python doesn't need it.
+Python from python.org can't check secure connections until **Install Certificates.command** has run once: double-click it in the Python folder in **Applications** (for example **Python 3.14**), then search again. Homebrew's Python doesn't need it.
 
 </details>
 
