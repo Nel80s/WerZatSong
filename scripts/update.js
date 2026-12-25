@@ -29,7 +29,8 @@
  *
  * Without force, only a version newer than the one in the folder counts. No
  * version older than 3.1.1 is ever installed from an archive. When
- * package.json or requirements.txt changes, the packages are installed again.
+ * package.json, package-lock.json or requirements.txt changes, the packages
+ * are installed again.
  */
 
 const { spawnSync } = require('node:child_process')
@@ -94,7 +95,8 @@ const KEPT_FOLDERS = new Set(['.git', '.venv', 'cache', 'database', 'input', 'lo
 const KEPT_FILES = new Set(['.env', 'credits-overrides.tsv', 'werzatsong.lock'])
 const VERSION_PATTERN = /const PROGRAM_VERSION = '([^']+)'/
 const DATABASE_FOLDER_PATTERN = /^(\s*DATABASE_FOLDER:\s*)(['"])(.*?)\2/m
-const PACKAGE_FILES = ['package.json', 'requirements.txt']
+const NODE_PACKAGE_FILES = ['package.json', 'package-lock.json']
+const PACKAGE_FILES = [...NODE_PACKAGE_FILES, 'requirements.txt']
 
 const versionOf = text => VERSION_PATTERN.exec(String(text))?.[1] ?? null
 
@@ -227,11 +229,11 @@ function git(args, options = {}){
     return spawnSync('git', ['-C', ROOT, ...args], { encoding: 'utf-8', windowsHide: true, ...options })
 }
 
-// The packages of package.json and requirements.txt, installed again when the
-// update changed either file.
+// The packages of package.json (in the versions of package-lock.json) and of
+// requirements.txt, installed again when the update changed their files.
 function installPackages(before){
     let ok = true
-    if(readText(join(ROOT, 'package.json')) !== before['package.json']){
+    if(NODE_PACKAGE_FILES.some(name => readText(join(ROOT, name)) !== before[name])){
         info(t('update_installing_node'))
         // npm is npm.cmd on Windows, which only starts through the shell.
         const result = spawnSync('npm', ['install'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' })
@@ -331,9 +333,9 @@ async function updateFromArchive(current, noPrompt, source){
         files.set('utils/consts.js', { ...consts, data: Buffer.from(text, 'utf-8') })
         keptFolder = kept[3]
     }
-    // package.json and requirements.txt come next to last and werzatsong.js
-    // last: an update cut short still says the old version, so running it
-    // again writes the rest.
+    // The package lists come next to last and werzatsong.js last: an update
+    // cut short still says the old version, so running it again writes the
+    // rest.
     const order = path => path === 'werzatsong.js' ? 2 : PACKAGE_FILES.includes(path) ? 1 : 0
     const changed = [...files.keys()]
         .filter(path => !isKept(path))

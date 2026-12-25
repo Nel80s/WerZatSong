@@ -951,7 +951,7 @@ Como os arquivos novos chegam depende de como a pasta foi baixada:
 - **Uma pasta baixada como ZIP** recebe os arquivos da versão mais nova do GitHub. Só os arquivos novos ou diferentes são escritos, e o resto da pasta fica como está. A atualização nunca escreve em `.env`, `database`, `logs`, `cache`, `input` ou `credits-overrides.tsv`, e um `DATABASE_FOLDER` definido em `utils/consts.js` é mantido. Se a atualização parar no meio, iniciá-la de novo a termina.
 - **Uma pasta clonada com o Git** é atualizada com o Git (`git fetch`, depois `git merge --ff-only`), a partir do branch que ela segue. Se a atualização muda um arquivo editado na pasta, o Git para antes de mudar qualquer coisa e diz qual é o arquivo.
 
-Só conta uma versão mais nova do que a da pasta. Quando a atualização muda o `package.json` ou o `requirements.txt`, o `npm install` ou o `pip install -r requirements.txt` começa sozinho. Cada atualização também traz os [créditos](#atualizar-os-créditos) mais recentes.
+Só conta uma versão mais nova do que a da pasta. Quando a atualização muda o `package.json`, `package-lock.json` ou o `requirements.txt`, o `npm install` ou o `pip install -r requirements.txt` começa sozinho. Cada atualização também traz os [créditos](#atualizar-os-créditos) mais recentes.
 
 ![O --update sem encontrar uma versão mais nova](../images/update.jpg)
 

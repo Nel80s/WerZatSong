@@ -951,7 +951,7 @@ Come arrivano i nuovi file dipende da come è stata scaricata la cartella:
 - **Una cartella scaricata come ZIP** riceve i file della versione più recente da GitHub. Vengono scritti solo i file nuovi o diversi, e il resto della cartella resta com'è. L'aggiornamento non scrive mai in `.env`, `database`, `logs`, `cache`, `input` o `credits-overrides.tsv`, e un `DATABASE_FOLDER` impostato in `utils/consts.js` viene mantenuto. Se l'aggiornamento si ferma a metà, avviarlo di nuovo lo completa.
 - **Una cartella clonata con Git** viene aggiornata con Git (`git fetch`, poi `git merge --ff-only`), dal ramo che segue. Se l'aggiornamento cambia un file modificato nella cartella, Git si ferma prima di cambiare qualcosa e indica il file.
 
-Conta solo una versione più recente di quella nella cartella. Quando l'aggiornamento cambia `package.json` o `requirements.txt`, `npm install` o `pip install -r requirements.txt` parte da solo. Ogni aggiornamento porta anche i [crediti](#aggiornare-i-crediti) più recenti.
+Conta solo una versione più recente di quella nella cartella. Quando l'aggiornamento cambia `package.json`, `package-lock.json` o `requirements.txt`, `npm install` o `pip install -r requirements.txt` parte da solo. Ogni aggiornamento porta anche i [crediti](#aggiornare-i-crediti) più recenti.
 
 ![--update che non trova una versione più recente](../images/update.jpg)
 

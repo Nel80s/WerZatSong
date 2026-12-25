@@ -951,7 +951,7 @@ How the new files arrive depends on how the folder was downloaded:
 - **A folder downloaded as a ZIP** gets the files of the newest version from GitHub. Only the files that are new or different are written, and the rest of the folder stays as it is. The update never writes to `.env`, `database`, `logs`, `cache`, `input` or `credits-overrides.tsv`, and a `DATABASE_FOLDER` set in `utils/consts.js` is kept. If the update stops part-way, starting it again finishes it.
 - **A folder cloned with Git** is updated with Git (`git fetch`, then `git merge --ff-only`), from the branch it follows. If the update changes a file that was edited in the folder, Git stops before changing anything and names the file.
 
-Only a version newer than the one in the folder counts. When the update changes `package.json` or `requirements.txt`, `npm install` or `pip install -r requirements.txt` runs by itself. Every update also brings the newest [credits.](#updating-the-credits)
+Only a version newer than the one in the folder counts. When the update changes `package.json`, `package-lock.json` or `requirements.txt`, `npm install` or `pip install -r requirements.txt` runs by itself. Every update also brings the newest [credits.](#updating-the-credits)
 
 ![--update finding no newer version](images/update.jpg)
 

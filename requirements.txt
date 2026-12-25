@@ -1,7 +1,8 @@
 docopt
-joblib
+joblib>=1.2.0
 numpy
 psutil
 scipy
 isal
 shazamio>=0.9.0
+aiohttp>=3.14.4

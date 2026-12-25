@@ -951,7 +951,7 @@ La façon dont les nouveaux fichiers arrivent dépend de la façon dont le dossi
 - **Un dossier téléchargé en ZIP** reçoit les fichiers de la version la plus récente depuis GitHub. Seuls les fichiers nouveaux ou différents sont écrits, et le reste du dossier reste tel quel. La mise à jour n'écrit jamais dans `.env`, `database`, `logs`, `cache`, `input` ou `credits-overrides.tsv`, et un `DATABASE_FOLDER` défini dans `utils/consts.js` est conservé. Si la mise à jour s'arrête en cours de route, la relancer la termine.
 - **Un dossier cloné avec Git** est mis à jour avec Git (`git fetch`, puis `git merge --ff-only`), depuis la branche qu'il suit. Si la mise à jour change un fichier modifié dans le dossier, Git s'arrête avant de changer quoi que ce soit et nomme le fichier.
 
-Seule une version plus récente que celle du dossier compte. Quand la mise à jour change `package.json` ou `requirements.txt`, `npm install` ou `pip install -r requirements.txt` se lance tout seul. Chaque mise à jour apporte aussi les [crédits](#mettre-à-jour-les-crédits) les plus récents.
+Seule une version plus récente que celle du dossier compte. Quand la mise à jour change `package.json`, `package-lock.json` ou `requirements.txt`, `npm install` ou `pip install -r requirements.txt` se lance tout seul. Chaque mise à jour apporte aussi les [crédits](#mettre-à-jour-les-crédits) les plus récents.
 
 ![--update ne trouvant aucune version plus récente](../images/update.jpg)
 
