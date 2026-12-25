@@ -84,12 +84,25 @@ def _load_pklz_pickle(file_object, buffers=None):
     if sys.version_info[0] < 3:
         return pickle.load(file_object, **pickle_options)
 
+    # A pickle can call what find_class() gives it, with arguments of its own,
+    # and set attributes on it. HashTable(<path>) would open any file, one on
+    # another computer included, and a changed HashTable or numpy function
+    # would break the database files loaded after this one. So every file gets
+    # its own class, which takes no arguments, and its own functions.
+    class _LoadedTable(HashTable):
+        def __init__(self):
+            pass
+
+    def _own(function):
+        return lambda *args: function(*args)
+
     class _PklzUnpickler(pickle.Unpickler):
         def find_class(self, module, name):
             if name == 'HashTable' and module in _PKLZ_HASHTABLE_MODULES:
-                return HashTable
+                return _LoadedTable
             if (module, name) in _PKLZ_ALLOWED_GLOBALS:
-                return super().find_class(module, name)
+                found = super().find_class(module, name)
+                return found if isinstance(found, type) else _own(found)
             raise pickle.UnpicklingError(wzs_i18n.t(
                 'py_refusing_to_load',
                 'refusing to load {name} from a database file: not part of an audfprint hash table',

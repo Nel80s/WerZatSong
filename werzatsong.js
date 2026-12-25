@@ -123,7 +123,7 @@ const { CREDITS_SHEET, CREDIT_SEPARATOR_COMPACT, UPDATE_LAUNCHER, creditDetails,
 const { runCheck } = require('./utils/check')
 const { findSearchFolder, isFolder, isMerged, listPklz, partsInside, shownFolder } = require('./utils/database')
 const { escapeMarkdown, inlineCode } = require('./utils/discord')
-const { appendLogLine, generateUnique, maskKey, sleep, splitCommand, trimExtension } = require('./utils/helpers')
+const { appendLogLine, generateUnique, maskKey, printable, sleep, songInput, splitCommand, trimExtension } = require('./utils/helpers')
 const { databaseFolders, folderFromArgument, isInside, makeFolder, moveSearched, moveTarget, readInputFolder, removeEmptyFolders } = require('./utils/input')
 const { readLines } = require('./utils/lines')
 const { editDistance, moveModes, moveWords, readyToMove, typedMoveWords } = require('./utils/moving')
@@ -1137,7 +1137,7 @@ function loadSamples(modes, moveFolder){
 // originalPath: the song, or its copy (see COPIES_FOLDER).
 async function trimFile(ffmpegCommand, filename, originalPath, seconds){
     const trimmedPath = join(consts.PROCESSED_FOLDER, searchName(filename))
-    const cut = format => runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', originalPath, '-t', String(seconds), ...TRIM_COPY, ...format, '-y', trimmedPath])
+    const cut = format => runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', ...songInput(originalPath), '-t', String(seconds), ...TRIM_COPY, ...format, '-y', trimmedPath])
     try {
         try { await cut([]) }
         // The format the extension names cannot hold every audio: a file
@@ -1159,7 +1159,7 @@ async function trimFile(ffmpegCommand, filename, originalPath, seconds){
 // Only the first second is decoded, and nothing is written.
 async function audioProblem(ffmpegCommand, path){
     try {
-        await runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', path, '-map', '0:a:0', '-t', '1', '-f', 'null', '-'])
+        await runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', ...songInput(path), '-map', '0:a:0', '-t', '1', '-f', 'null', '-'])
         return null
     }
     catch(error){
@@ -1167,6 +1167,8 @@ async function audioProblem(ffmpegCommand, path){
         // then left to the searches themselves.
         if(typeof error.code !== 'number')
             return null
+        if(/Format not on whitelist/i.test(error.stderr))
+            return t('audio_format_refused')
         return String(error.stderr || '').split('\n').map(line => line.trim().replace(/^\[[^\]]* @ 0x[0-9a-f]+\]\s*/i, '')).find(Boolean)
             || String(error.message).split('\n')[0]
     }
@@ -2012,10 +2014,12 @@ function matchOf(record, query){
     // agrees with the percentage next to it: 40 / 2001 = 1.999% prints, and
     // counts, as 2.00%.
     const consistencyPct = rawCommon > 0 ? Number(((aligned / rawCommon) * 100).toFixed(2)) : 0
+    // The name comes from the database file, which can be anyone's.
+    const matchedFile = printable(record.matched_file)
     return {
         query,
-        matched_file: String(record.matched_file ?? ''),
-        matched_basename: fileNameOf(record.matched_file ?? ''),
+        matched_file: matchedFile,
+        matched_basename: fileNameOf(matchedFile),
         aligned_hashes: aligned,
         raw_common_hashes: rawCommon,
         consistency_pct: consistencyPct,
@@ -2098,7 +2102,7 @@ const DISCORD_FILE_BYTES = 8 * 2 ** 20
 const TSV_BOM = '﻿'
 const TSV_COLUMNS = ['label', 'ladder_a', 'ladder_b', 'ladder_c', 'input_file', 'matched_basename', 'aligned_hashes', 'raw_common_hashes', 'consistency_pct', 'hits', 'rank', 'offset_s', 'matched_file', 'source_pklz', 'credits']
 // A tab or a line break in a cell would start a new cell or row.
-const cleanText = value => String(value ?? '').replace(/[\t\r\n]+/g, ' ')
+const cleanText = printable
 // Excel reads a cell that starts with = + - or @ as a formula, and a file
 // name like "-m828BrXeSc - ....mp3" becomes #NAME?. Only text cells get the
 // apostrophe that stops it: a negative offset stays a number.
@@ -3328,7 +3332,7 @@ function ffmpegDuration(text){
 async function probeAudio(env, file){
     let text
     // With no output file FFmpeg only describes the input, and exits with an error.
-    try { text = (await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file])).stderr }
+    try { text = (await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', ...songInput(file)])).stderr }
     catch(error){ text = error.stderr }
     text = String(text || '')
     const mp3 = /Input #0, mp3,/.test(text)
@@ -3336,7 +3340,7 @@ async function probeAudio(env, file){
     if(!cut && !/Estimating duration from bitrate/i.test(text))
         return { duration: ffmpegDuration(text), mp3 }
     try {
-        const { stderr } = await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file, '-map', '0:a:0', '-f', 'null', '-'])
+        const { stderr } = await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', ...songInput(file), '-map', '0:a:0', '-f', 'null', '-'])
         const last = [...String(stderr).matchAll(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop()
         if(last)
             return { duration: Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]), mp3 }
@@ -3357,7 +3361,7 @@ async function audiotagUpload(env, file, settings){
     mkdirSync(AUDIOTAG_UPLOAD_FOLDER, { recursive: true })
     const upload = join(AUDIOTAG_UPLOAD_FOLDER, `${trimExtension(basename(file))}.flac`)
     const encode = length => runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-        ...(looped ? ['-stream_loop', '-1'] : []), '-i', file, '-t', String(length), ...AUDIOTAG_NATIVE, '-y', upload])
+        ...(looped ? ['-stream_loop', '-1'] : []), ...songInput(file), '-t', String(length), ...AUDIOTAG_NATIVE, '-y', upload])
     let sent = looped ? shortest : whole
     // A song played over gets a second more than is searched: resampling it
     // leaves the copy a few hundredths of a second short.
@@ -3581,7 +3585,7 @@ async function shazam(env, file){
     const wav = join(SHAZAM_FOLDER, `${trimExtension(fileBasename)}.wav`)
     try {
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
-        await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
+        await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', ...songInput(file), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
         const { SHAZAM_MAX_WINDOWS: maxWindows, SHAZAM_GIVE_UP_AFTER: giveUpAfter } = shazamSettings || readShazamSettings(env)
         const answer = await scriptAnswer(runToolLines(env.PYTHON_COMMAND,
             [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,

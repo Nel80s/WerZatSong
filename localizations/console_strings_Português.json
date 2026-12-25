@@ -193,6 +193,7 @@
     "afpk_converted": "\"{file}\" é transformado na impressão digital \"{afpt}\" para o modo {audfprint}.",
     "trim_failed": "Falha ao cortar \"{file}\", então o arquivo será ignorado: {error}",
     "audio_unreadable": "Falha ao ler o áudio de \"{file}\", então o arquivo será ignorado: {error}",
+    "audio_format_refused": "é uma playlist ou outro formato que o WerZatSong não abre, não um arquivo de áudio.",
     "precompute_too_short": "O arquivo \"{file}\" é muito curto ou silencioso para ser pré-calculado; será ignorado no modo {audfprint}.",
     "precompute_missing_output": "O pré-cálculo indicou sucesso para \"{file}\", mas nenhum \"{afpt}\" foi encontrado, então o arquivo será ignorado.",
     "precompute_failed": "Falha no pré-cálculo de \"{file}\", então o arquivo será ignorado: {error}",

@@ -193,6 +193,7 @@
     "afpk_converted": "\"{file}\" viene trasformato nel fingerprint \"{afpt}\" per la modalità {audfprint}.",
     "trim_failed": "Impossibile tagliare \"{file}\", quindi il file verrà saltato: {error}",
     "audio_unreadable": "Impossibile leggere l'audio di \"{file}\", quindi il file verrà saltato: {error}",
+    "audio_format_refused": "è una playlist o un altro formato che WerZatSong non apre, non un file audio.",
     "precompute_too_short": "Il file \"{file}\" è troppo corto o silenzioso per essere precalcolato, quindi verrà saltato in modalità {audfprint}.",
     "precompute_missing_output": "Il precalcolo ha segnalato un successo per \"{file}\", ma non è stato trovato alcun \"{afpt}\", quindi il file verrà saltato.",
     "precompute_failed": "Impossibile precalcolare \"{file}\", quindi il file verrà saltato: {error}",

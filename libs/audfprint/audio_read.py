@@ -49,6 +49,11 @@ except ImportError:
 
 HAVE_FFMPEG = True
 
+# LOCAL ADDITION: the formats ffmpeg may read a song as, the same list as
+# SONG_FORMATS in utils/consts.js, which says why.
+SONG_FORMATS = ('aac,ac3,aiff,amr,ape,asf,au,avi,caf,dsf,dts,dtshd,eac3,'
+                'flac,flv,loas,matroska,mov,mp3,mpc,mpc8,mpeg,mpegts,ogg,tta,w64,wav,wv')
+
 def wavread(filename):
   """Read in audio data from a wav file.  Return d, sr."""
   # Read in wav file.
@@ -199,7 +204,8 @@ class FFmpegAudioFile(object):
     def __init__(self, filename, channels=None, sample_rate=None, block_size=4096):
         if not os.path.isfile(filename):
             raise ValueError(wzs_i18n.t('py_audio_not_found', '{file} not found.', file=filename))
-        popen_args = ['ffmpeg', '-i', filename, '-f', 's16le']
+        popen_args = ['ffmpeg', '-format_whitelist', SONG_FORMATS,
+                      '-i', filename, '-f', 's16le']
         self.channels = channels
         self.sample_rate = sample_rate
         if channels:

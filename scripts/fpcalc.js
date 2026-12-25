@@ -8,7 +8,7 @@ const { promisify } = require('node:util')
 const { hideBin } = require('yargs/helpers')
 const yargs = require('yargs/yargs')
 const consts = require('../utils/consts')
-const { splitCommand, trimExtension } = require('../utils/helpers')
+const { songInput, splitCommand, trimExtension } = require('../utils/helpers')
 
 // WerZatSong's own .env, wherever it is started from. What werzatsong.js
 // passes down in the environment comes first.
@@ -47,52 +47,75 @@ function runTool(command, args){
 }
 
 // The song with offset seconds of silence before it, cut to the length fpcalc
-// reads, in temp/: lossless WAV, so fpcalc gets the song's own audio. At
-// offset 0 fpcalc reads the song itself. Returns the file and whether it is a
-// copy to delete afterwards.
+// reads, in temp/: lossless WAV, so fpcalc gets the song's own audio. fpcalc
+// never reads the song itself, not even at offset 0: it has its own copy of
+// FFmpeg inside, from 2021, and security fixes only reach the FFmpeg of the
+// computer. Returns the copy, to delete afterwards.
 async function extendFile(file, offset){
-    if(offset === 0)
-        return { path: file, temporary: false }
     const destPath = join(consts.TEMP_FOLDER, `${trimExtension(basename(file))}-${offset}.wav`)
-    await runTool(process.env.FFMPEG_COMMAND || 'ffmpeg', [
-        '-nostdin', '-hide_banner', '-loglevel', 'error',
+    const ffmpeg = process.env.FFMPEG_COMMAND || 'ffmpeg'
+    const quiet = ['-nostdin', '-hide_banner', '-loglevel', 'error']
+    const wav = ['-c:a', 'pcm_s16le', '-ar', '44100', '-y', destPath]
+    if(offset === 0){
+        await runTool(ffmpeg, [...quiet, ...songInput(file), '-map', '0:a:0', '-t', String(MUSICBRAINZ_LIMIT), ...wav])
+        return destPath
+    }
+    await runTool(ffmpeg, [
+        ...quiet,
         '-i', consts.FILLER_FILE,
-        '-i', file,
+        ...songInput(file),
         '-filter_complex', `[0:a]atrim=0:${offset},asetpts=PTS-STARTPTS[trimmed];[trimmed][1:a]concat=n=2:v=0:a=1[concat];[concat]atrim=0:${MUSICBRAINZ_LIMIT},asetpts=PTS-STARTPTS[final]`,
-        '-map', '[final]', '-c:a', 'pcm_s16le', '-ar', '44100', '-y', destPath
+        '-map', '[final]', ...wav
     ])
-    return { path: destPath, temporary: true }
+    return destPath
 }
 
 async function calculateFingerprint(file, offset){
-    const { path, temporary } = await extendFile(file, offset)
+    const path = await extendFile(file, offset)
     try {
         const { stdout } = await execFileP(FPCALC, ['-length', String(MUSICBRAINZ_LIMIT), '-json', path], { windowsHide: true })
         const { fingerprint } = JSON.parse(stdout.trim())
         return fingerprint
     }
     finally {
-        if(temporary){
-            try { unlinkSync(path) }
-            catch { /* already gone */ }
-        }
+        try { unlinkSync(path) }
+        catch { /* already gone */ }
     }
 }
+
+const firstLine = error => String(error.stderr || error.message).trim().split('\n')[0]
 
 if(cluster.isPrimary){
     // Once, before the workers start it. Only the copy that comes with
     // WerZatSong: the system's own is left as it is.
     if(consts.FPCALC_BUNDLED)
         makeRunnable(FPCALC)
-    const cpuCores = Math.min(MAX_CORES_ALLOWED, availableParallelism())
     const { extension, file } = argv
     const fingerprints = {}
     const offsets = Array.from({ length: parseInt(extension) + 1 }, (_, i) => i)
-    const chunks = Array.from({ length: cpuCores }, () => [])
-    offsets.forEach((offset, index) => {
-        chunks[index % cpuCores].push(offset)
-    })
     let completed = 0
+    const fail = error => {
+        console.error(error)
+        process.exit(1)
+    }
+    const done = (offset, fingerprint) => {
+        completed += 1
+        fingerprints[String(offset)] = fingerprint
+        if(completed === offsets.length){
+            writeFileSync(join(consts.TEMP_FOLDER, `${trimExtension(basename(file))}.json`), JSON.stringify({ fingerprints }))
+            process.exit()
+        }
+    }
+    // The first offset is worked out here, without waiting for a worker to
+    // start, and the workers share the others, so a search without
+    // --extension starts none.
+    calculateFingerprint(file, offsets[0]).then(fingerprint => done(offsets[0], fingerprint), error => fail(firstLine(error)))
+    const shared = offsets.slice(1)
+    const workers = Math.min(MAX_CORES_ALLOWED, availableParallelism(), shared.length)
+    const chunks = Array.from({ length: workers }, () => [])
+    shared.forEach((offset, index) => {
+        chunks[index % workers].push(offset)
+    })
     // A worker that fails ends the whole run with its error: musicbrainz mode
     // then reports the file as not searched, instead of waiting for a
     // fingerprint that never comes.
@@ -100,22 +123,14 @@ if(cluster.isPrimary){
         if(code !== 0 && completed < offsets.length)
             process.exit(code || 1)
     })
-    for(let i = 0; i < cpuCores; i++){
+    for(const chunk of chunks){
         const worker = cluster.fork()
-        worker.send({ file, offsets: chunks[i] })
+        worker.send({ file, offsets: chunk })
         worker.on('message', message => {
-            if(message.status === 'failed'){
-                console.error(message.error)
-                process.exit(1)
-            }
-            if(message.status === 'done'){
-                completed += 1
-                fingerprints[String(message.offset)] = message.fingerprint
-                if(completed === offsets.length){
-                    writeFileSync(join(consts.TEMP_FOLDER, `${trimExtension(basename(file))}.json`), JSON.stringify({ fingerprints }))
-                    process.exit()
-                }
-            }
+            if(message.status === 'failed')
+                fail(message.error)
+            if(message.status === 'done')
+                done(message.offset, message.fingerprint)
         })
     }
 }
@@ -132,7 +147,7 @@ else {
             }
             catch(error){
                 if(process.connected)
-                    process.send({ status: 'failed', error: String(error.stderr || error.message).trim().split('\n')[0] })
+                    process.send({ status: 'failed', error: firstLine(error) })
                 return
             }
         }

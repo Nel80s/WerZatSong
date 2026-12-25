@@ -193,6 +193,7 @@
     "afpk_converted": "\"{file}\" is turned into the fingerprint \"{afpt}\" for {audfprint} mode.",
     "trim_failed": "Could not trim \"{file}\", so the file will be skipped: {error}",
     "audio_unreadable": "Could not read the audio of \"{file}\", so the file will be skipped: {error}",
+    "audio_format_refused": "it is a playlist or another format that WerZatSong does not open, not an audio file.",
     "precompute_too_short": "File \"{file}\" is too short or silent to be precomputed, so it will be skipped in {audfprint} mode.",
     "precompute_missing_output": "Precompute reported success for \"{file}\", but no \"{afpt}\" was found, so the file will be skipped.",
     "precompute_failed": "Could not precompute \"{file}\", so the file will be skipped: {error}",

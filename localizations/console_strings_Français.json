@@ -193,6 +193,7 @@
     "afpk_converted": "\"{file}\" est transformé en empreinte \"{afpt}\" pour le mode {audfprint}.",
     "trim_failed": "Échec du rognage de \"{file}\", le fichier sera donc ignoré: {error}",
     "audio_unreadable": "Échec de la lecture de l'audio de \"{file}\", le fichier sera donc ignoré: {error}",
+    "audio_format_refused": "c'est une liste de lecture ou un autre format que WerZatSong n'ouvre pas, pas un fichier audio.",
     "precompute_too_short": "Le fichier \"{file}\" est trop court ou silencieux pour être traité; il sera ignoré en mode {audfprint}.",
     "precompute_missing_output": "Le traitement a indiqué un succès pour \"{file}\", mais aucun fichier \"{afpt}\" n'a été trouvé, ce fichier est donc ignoré.",
     "precompute_failed": "Échec du traitement de \"{file}\", le fichier sera donc ignoré: {error}",
