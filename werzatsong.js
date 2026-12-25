@@ -1528,8 +1528,11 @@ function setupAudfprint(folder){
     const found = searchFolder(folder)
     const explicitMerged = found.parts.length > 0 && isMerged(found.parts[found.parts.length - 1])
     const pklzFiles = fetchFingerprints(found.path, { skipMerged: !explicitMerged })
-    if(pklzFiles.length === 0)
-        exit(t('no_pklz_files_found', { folder: found.path }), Mode.AUDFPRINT)
+    if(pklzFiles.length === 0){
+        // A download that still has to be unzipped looks like an empty database.
+        const { archives } = listPklz(found.path)
+        exit(t(archives > 0 ? 'no_pklz_files_archives' : 'no_pklz_files_found', { folder: found.path, count: archives }), Mode.AUDFPRINT)
+    }
     writeFileSync(consts.PKLZS_FILE, pklzFiles.join('\n'))
     return { count: pklzFiles.length, path: found.path, parts: found.parts, shown: shownFolder(consts.DATABASE_FOLDER, found.parts) }
 }
@@ -1818,12 +1821,15 @@ let keptPosts = null
 // One way in for every post, so rate limiting, formatting and failure
 // reporting cannot drift between the four modes.
 // announce: false leaves the console line out when all went well (the
-// Audfprint summary at the end counts the match).
-async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile = null, { announce = true, entries = false } = {}){
+// Audfprint summary at the end counts the match). song: what was found, when
+// it fits on one line, so the console says it with or without Discord.
+async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile = null, { announce = true, entries = false, song = null } = {}){
+    if(announce && song)
+        success(t('match_found_song', { file: fileBasename, song }), mode)
     // A run without Discord messages (--no-discord, or --no-prompt without a
     // webhook), or with only the "no match found" ones.
     if(!env.WEBHOOK_URL || keptPosts === 'nomatch'){
-        if(announce)
+        if(announce && !song)
             success(t('match_found', { file: fileBasename, mode }), mode)
         return false
     }
@@ -3606,7 +3612,7 @@ async function shazam(env, file){
             const note = answer.at.length === 1 ? t('shazam_found_short', where) : t('shazam_found_in', where)
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${note}\n`)
             summaryModeAnswer(Mode.SHAZAM, fileBasename, song, resultsFile)
-            await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile)
+            await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile, { song: answer.song })
         }
         else if(answer.song){
             // Found in one window only: kept for a look, not posted.
@@ -4374,7 +4380,13 @@ async function init(){
             env.WEBHOOK_URL = validatedWebhook
             success(t('webhook_set_successfully'), 'discord')
         }
-        keptPosts = setup.keptPosts
+        // Enter instead of a webhook: this run posts nothing.
+        const declined = validatedWebhook === ''
+        if(declined){
+            env.WEBHOOK_URL = ''
+            info(t('discord_declined'), 'discord')
+        }
+        keptPosts = declined ? null : setup.keptPosts
         if(keptPosts)
             info(t(`discord_keep_${keptPosts}`), 'discord')
     }
