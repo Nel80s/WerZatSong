@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import io
 import json
+import re
 import sys
 import time
 import wave
@@ -42,6 +43,7 @@ GIVE_UP_AFTER_CAP = 15
 PAUSE_SECONDS = 2
 MAX_RETRY_SECONDS = 5
 WINDOW_TIMEOUT_SECONDS = 30
+YOUTUBE_TIMEOUT_SECONDS = 10
 # Shazam answers about 3 windows sent close together and then limits the
 # searches (HTTP 429) for a minute or so, while windows 20 seconds apart get
 # through. So at most BURST windows go to Shazam in any SPAN_SECONDS, at least
@@ -209,6 +211,32 @@ async def recognize(shazam, piece, log, name, at, pace):
         await asyncio.sleep(pause)
 
 
+# A link to one video and nothing else: the answer ends up in the result file,
+# in the terminal and on Discord.
+YOUTUBE_LINK = re.compile(r'https://(?:youtu\.be/|(?:www\.)?youtube\.com/watch\?v=)([A-Za-z0-9_-]{11})(?:[?&#].*)?')
+
+
+async def youtube_video(shazam, track):
+    # The YouTube video Shazam gives for a track, as { link, title }, or None.
+    # Shazam looks it up by the names of the song and the artist, so it can be
+    # another version or, for a name like "Untitled", another song: it is for
+    # comparing by ear and says nothing about the match. Whatever goes wrong
+    # here, the match itself stands.
+    try:
+        from shazamio import Serialize
+        link = Serialize.track(track).youtube_link
+        data = await asyncio.wait_for(shazam.get_youtube_data(link), YOUTUBE_TIMEOUT_SECONDS)
+        # Nothing found is an empty answer (HTTP 204).
+        for action in (data or {}).get('actions') or []:
+            video = YOUTUBE_LINK.fullmatch(action.get('uri') or '')
+            if video:
+                title = re.sub(r'[\x00-\x1f\x7f-\x9f\s]+', ' ', str(data.get('caption') or '')).strip()
+                return {'link': f'https://youtu.be/{video[1]}', 'title': title}
+    except Exception:
+        pass
+    return None
+
+
 async def main(path, log, name, span, sent, max_windows, give_up_after):
     from aiohttp import ClientError
     from aiohttp_retry import ExponentialRetry
@@ -224,6 +252,7 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
     best = None
     tried = []
     stopped = None
+    youtube = None
     pace = {'span': min(MAX_SPAN_SECONDS, max(SPAN_SECONDS, span)), 'file': sent, 'sent': load_sent(sent) if sent else []}
     # A few quick retries when Shazam's server fails or the connection drops
     # (aiohttp_retry repeats no exception it is not given). HTTP 429 is left
@@ -250,7 +279,7 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
             share = track.get('share') or {}
             text = share.get('text') or f"{track.get('title')} - {track.get('subtitle')}"
             tried.append({'at': at, 'answer': text, 'key': key, 'offset': offset, 'skew': skew})
-            song = found.setdefault(key, {'song': text, 'link': track.get('url') or share.get('href'), 'at': [], 'skews': [], 'shifts': [], 'confirmed': False})
+            song = found.setdefault(key, {'song': text, 'link': track.get('url') or share.get('href'), 'at': [], 'skews': [], 'shifts': [], 'confirmed': False, 'track': track})
             shift = offset - at if isinstance(offset, (int, float)) else None
             if shift is not None and any(
                     other is not None and abs(shift - other) <= ALIGN_SECONDS + ALIGN_SHARE * abs(at - other_at)
@@ -268,6 +297,8 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
                 best = song
             if song['confirmed']:
                 break
+        if best and not stopped:
+            youtube = await youtube_video(shazam, best['track'])
         await client.close()
     # stopped: 'rate limited', 'unreachable' or 'no answer' when Shazam still
     # limited the searches, could not be reached or gave no answer after every
@@ -275,12 +306,13 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
     # doesn't know.
     # seconds, max_windows and give_up_after: the length of the song and the
     # limits it was searched with, for the log.
-    answer = {'song': None, 'link': None, 'at': [], 'tried': len(tried), 'confirmed': False, 'skew': None, 'windows': tried,
+    answer = {'song': None, 'link': None, 'youtube': youtube, 'at': [], 'tried': len(tried), 'confirmed': False, 'skew': None, 'windows': tried,
               'stopped': stopped, 'waited': sum(PAUSES), 'timeout': WINDOW_TIMEOUT_SECONDS, 'span': pace['span'],
               'seconds': round(frames / rate, 1) if rate else 0, 'max_windows': max_windows, 'give_up_after': give_up_after}
     if best:
         skews = best.pop('skews')
         best.pop('shifts')
+        best.pop('track')
         answer.update(best)
         # How far the match is from this recording in speed and pitch, as a
         # fraction (0.01 is 1%), for the log.

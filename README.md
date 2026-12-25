@@ -491,6 +491,8 @@ Keys that fail, or that Audiotag doesn't accept, are handled as described in [Se
 
 Shazam can answer a single part of a song with a confident match for the wrong song. So WerZatSong sends it parts of 12 seconds spread over the song, from the middle outwards, and a song counts as found when two parts give the same song at places in it that line up. A song shorter than 24 seconds has no room for two parts side by side, so there one part is enough. The search of a song stops as soon as it counts as found. A song of 24 seconds or more found by only one part goes in the result file, but isn't posted.
 
+Next to the song, WerZatSong shows a YouTube video when Shazam has one, to compare the two by ear. The video is looked up by the names of the song and the artist, so it can be another version or, with a common title such as "Untitled", another song altogether. It says nothing about whether the match is right.
+
 **How many parts are sent**
 
 | What it does | Default | Setting in `.env` |
@@ -540,7 +542,7 @@ Every search also gets its own folder inside `logs`, named after the date and ti
 |---|---|
 | `<file name>.musicbrainz.txt` | One line per match, with its score and the AcoustID track link |
 | `<file name>.audiotag.txt` | The match as Audiotag sends it |
-| `<file name>.shazam.txt` | The song Shazam found |
+| `<file name>.shazam.txt` | The song Shazam found, with its Shazam link and, when there is one, a YouTube video |
 | `<file name>.audfprint.txt` | Every candidate, the ones with the most aligned hashes first (see [How an Audfprint entry reads](#how-an-audfprint-entry-reads)) |
 | `!summary_<date and time>.txt` | The matches of every mode and a legend of the Audfprint columns (see [The files of the whole search](#the-files-of-the-whole-search)) |
 | `!summary_high_matches_<date and time>.txt` | Every Audfprint match, as a table |

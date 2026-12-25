@@ -3596,6 +3596,7 @@ async function shazam(env, file){
             resultStatus: answer.confirmed ? 'found' : answer.song ? 'found_once' : answer.stopped === 'rate limited' ? 'rate_limited' : answer.stopped ? 'no_answer' : 'not_found',
             song: answer.song,
             link: answer.link,
+            youtube: answer.youtube,
             skew: answer.skew,
             seconds: answer.seconds,
             maxWindows: answer.max_windows,
@@ -3604,7 +3605,12 @@ async function shazam(env, file){
         })
         if(answer.confirmed || !answer.stopped)
             noteAnswer(file, Mode.SHAZAM)
-        const song = [answer.song, answer.link].filter(Boolean).join('\n')
+        // Looked up by the names of the song and the artist, so it is there to
+        // compare by ear and proves nothing (see scripts/shazam.py).
+        const video = answer.youtube
+            ? t('shazam_youtube', { link: answer.youtube.link, title: answer.youtube.title || answer.song })
+            : null
+        const song = [answer.song, answer.link, video].filter(Boolean).join('\n')
         const where = { found: answer.at.length, tried: answer.tried, seconds: SHAZAM_WINDOW_SECONDS }
         if(answer.song && answer.confirmed){
             // Confirmed by a single part only when the song is too short for
@@ -3613,11 +3619,15 @@ async function shazam(env, file){
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${note}\n`)
             summaryModeAnswer(Mode.SHAZAM, fileBasename, song, resultsFile)
             await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile, { song: answer.song })
+            if(video)
+                info(video, Mode.SHAZAM)
         }
         else if(answer.song){
             // Found in one window only: kept for a look, not posted.
             createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${t('shazam_found_once', where)}\n`)
             info(t('shazam_unconfirmed', { file: fileBasename, song: answer.song, tried: answer.tried }), Mode.SHAZAM)
+            if(video)
+                info(video, Mode.SHAZAM)
             await sendNoMatchWebhook(env, Mode.SHAZAM, fileBasename)
         }
         // A song Shazam stopped answering about is not one it doesn't know,

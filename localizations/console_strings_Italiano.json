@@ -111,6 +111,7 @@
     "shazam_wait": "A Shazam vengono inviate al massimo {parts} parti in {span} secondi, quindi la prossima parte di \"{file}\" viene inviata tra {seconds} secondi.",
     "shazam_stopped_no_answer": "Shazam continua a non rispondere entro {timeout} secondi, anche dopo {seconds} secondi di attesa durante la ricerca di \"{file}\", quindi nessun altro file viene cercato con Shazam fino alla fine della ricerca.",
     "shazam_stopped_unreachable": "Shazam continua a non essere raggiungibile, anche dopo {seconds} secondi di attesa durante la ricerca di \"{file}\", quindi nessun altro file viene cercato con Shazam fino alla fine della ricerca.",
+    "shazam_youtube": "Video di YouTube trovato con quel nome, per confrontare a orecchio: {link} (\"{title}\")",
     "shazam_too_old": "La modalità Shazam richiede shazamio 0.9.0 o più recente, ed è installata la {version}, quindi questa volta Shazam viene saltato. Per aggiornarlo: pip install -r requirements.txt",
     "shazam_missing": "La modalità Shazam richiede il pacchetto shazamio, e il Python di PYTHON_COMMAND ({command}) non riesce a caricarlo, quindi questa volta Shazam viene saltato. Per installarlo: pip install -r requirements.txt",
     "acoustid_key_missing_warning": "La chiave API di AcoustID non è impostata nel file .env. Serve una chiave API di AcoustID valida (per cercare senza, togliere --musicbrainz dal comando).",

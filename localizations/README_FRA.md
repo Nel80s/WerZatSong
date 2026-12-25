@@ -491,6 +491,8 @@ Les clés qui échouent, ou qu'Audiotag n'accepte pas, sont traitées comme déc
 
 Shazam peut répondre à une seule partie d'une chanson avec une correspondance assurée pour la mauvaise chanson. WerZatSong lui envoie donc des parties de 12 secondes réparties sur la chanson, du milieu vers les bords, et une chanson compte comme trouvée quand deux parties donnent la même chanson à des endroits qui concordent. Dans une chanson de moins de 24 secondes, deux parties ne tiennent pas côte à côte, donc une seule partie suffit. La recherche d'une chanson s'arrête dès qu'elle compte comme trouvée. Une chanson de 24 secondes ou plus trouvée par une seule partie va dans le fichier de résultats, mais n'est pas publiée.
 
+À côté de la chanson, WerZatSong affiche une vidéo YouTube quand Shazam en a une, pour comparer les deux à l'oreille. La vidéo est cherchée d'après les noms de la chanson et de l'artiste, donc ça peut être une autre version ou, avec un titre courant comme "Untitled", une tout autre chanson. Elle ne dit pas si la correspondance est bonne.
+
 **Combien de parties sont envoyées**
 
 | Ce que ça fait | Par défaut | Réglage dans `.env` |
@@ -540,7 +542,7 @@ Chaque recherche a aussi son propre dossier dans `logs`, nommé d'après la date
 |---|---|
 | `<nom du fichier>.musicbrainz.txt` | Une ligne par correspondance, avec son score et le lien vers la piste sur AcoustID |
 | `<nom du fichier>.audiotag.txt` | La correspondance telle qu'Audiotag l'envoie |
-| `<nom du fichier>.shazam.txt` | La chanson trouvée par Shazam |
+| `<nom du fichier>.shazam.txt` | La chanson trouvée par Shazam, avec son lien Shazam et, quand il y en a une, une vidéo YouTube |
 | `<nom du fichier>.audfprint.txt` | Tous les candidats, ceux qui ont le plus de hachages alignés en premier (voir [Comment lire une entrée d'Audfprint](#comment-lire-une-entrée-daudfprint)) |
 | `!summary_<date et heure>.txt` | Les correspondances de chaque mode et une légende des colonnes d'Audfprint (voir [Les fichiers de toute la recherche](#les-fichiers-de-toute-la-recherche)) |
 | `!summary_high_matches_<date et heure>.txt` | Toutes les correspondances d'Audfprint, sous forme de tableau |

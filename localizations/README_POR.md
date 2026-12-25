@@ -491,6 +491,8 @@ As chaves que falham, ou que o Audiotag não aceita, são tratadas como descrito
 
 O Shazam pode responder a uma única parte de uma música com uma correspondência confiante para a música errada. Por isso o WerZatSong envia partes de 12 segundos espalhadas pela música, do meio para as pontas, e uma música conta como encontrada quando duas partes dão a mesma música em pontos que batem. Em uma música de menos de 24 segundos, duas partes não cabem lado a lado, então basta uma parte. A busca de uma música para assim que ela conta como encontrada. Uma música de 24 segundos ou mais encontrada por uma só parte vai para o arquivo de resultados, mas não é publicada.
 
+Ao lado da música, o WerZatSong mostra um vídeo do YouTube quando o Shazam tem um, para comparar os dois de ouvido. O vídeo é procurado pelos nomes da música e do artista, então pode ser outra versão ou, com um título comum como "Untitled", outra música completamente diferente. Ele não diz se a correspondência está certa.
+
 **Quantas partes são enviadas**
 
 | O que faz | Padrão | Configuração no `.env` |
@@ -540,7 +542,7 @@ Cada busca também ganha uma pasta própria dentro de `logs`, com o nome da data
 |---|---|
 | `<nome do arquivo>.musicbrainz.txt` | Uma linha por correspondência, com a pontuação e o link da faixa no AcoustID |
 | `<nome do arquivo>.audiotag.txt` | A correspondência do jeito que o Audiotag manda |
-| `<nome do arquivo>.shazam.txt` | A música que o Shazam encontrou |
+| `<nome do arquivo>.shazam.txt` | A música que o Shazam encontrou, com o link do Shazam e, quando há, um vídeo do YouTube |
 | `<nome do arquivo>.audfprint.txt` | Todos os candidatos, primeiro os que têm mais hashes alinhados (ver [Como ler uma entrada do Audfprint](#como-ler-uma-entrada-do-audfprint)) |
 | `!summary_<data e hora>.txt` | As correspondências de cada modo e uma legenda das colunas do Audfprint (ver [Os arquivos da busca inteira](#os-arquivos-da-busca-inteira)) |
 | `!summary_high_matches_<data e hora>.txt` | Todas as correspondências do Audfprint, em uma tabela |

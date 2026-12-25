@@ -491,6 +491,8 @@ Le chiavi che non funzionano, o che Audiotag non accetta, vengono gestite come d
 
 Shazam può rispondere a una singola parte di una canzone con una corrispondenza sicura per la canzone sbagliata. Quindi WerZatSong gli invia parti di 12 secondi sparse lungo la canzone, dal centro verso i lati, e una canzone conta come trovata quando due parti danno la stessa canzone in punti che corrispondono. In una canzone di meno di 24 secondi due parti non stanno una accanto all'altra, quindi lì basta una parte. La ricerca di una canzone si ferma appena conta come trovata. Una canzone di 24 secondi o più trovata da una sola parte va nel file dei risultati, ma non viene pubblicata.
 
+Accanto alla canzone, WerZatSong mostra un video di YouTube quando Shazam ne ha uno, per confrontare i due a orecchio. Il video viene cercato in base ai nomi della canzone e dell'artista, quindi può essere un'altra versione o, con un titolo comune come "Untitled", tutta un'altra canzone. Non dice se la corrispondenza è giusta.
+
 **Quante parti vengono inviate**
 
 | Cosa fa | Predefinito | Impostazione nel `.env` |
@@ -540,7 +542,7 @@ Ogni ricerca ha anche una sua cartella dentro `logs`, chiamata con la data e l'o
 |---|---|
 | `<nome del file>.musicbrainz.txt` | Una riga per corrispondenza, con il punteggio e il link alla traccia su AcoustID |
 | `<nome del file>.audiotag.txt` | La corrispondenza così come la manda Audiotag |
-| `<nome del file>.shazam.txt` | La canzone trovata da Shazam |
+| `<nome del file>.shazam.txt` | La canzone trovata da Shazam, con il suo link di Shazam e, quando c'è, un video di YouTube |
 | `<nome del file>.audfprint.txt` | Tutti i candidati, prima quelli con più hash allineati (vedere [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)) |
 | `!summary_<data e ora>.txt` | Le corrispondenze di ogni modalità e una legenda delle colonne di Audfprint (vedere [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)) |
 | `!summary_high_matches_<data e ora>.txt` | Tutte le corrispondenze di Audfprint, in una tabella |
