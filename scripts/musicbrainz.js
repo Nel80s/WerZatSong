@@ -11,9 +11,15 @@ const { appendLogLine, maskKey, sleep, trimExtension } = require('../utils/helpe
 dotenv.config({ path: consts.ENV_FILE })
 
 const BLACKLISTED_RESULTS_REGEX = /^94765\d{3}$/
-// AcoustID answers up to three requests a second: one lookup at most every
-// INTERVAL_DELAY milliseconds.
-const INTERVAL_DELAY = 600 // milliseconds
+// AcoustID allows three requests a second: one lookup at most every
+// INTERVAL_DELAY milliseconds, which is two and a half. When it answers that
+// these are too many (error 14), as it can when it is busy, the time between
+// them grows by INTERVAL_STEP, up to INTERVAL_MAX, for the rest of the run:
+// werzatsong.js passes it on from one song to the next with --interval.
+const INTERVAL_DELAY = 400 // milliseconds
+const INTERVAL_STEP = 200
+const INTERVAL_MAX = 1200
+const TOO_MANY_REQUESTS = 14
 const DURATION_STEP = 5 // seconds
 const REQUEST_TIMEOUT = 30000 // milliseconds
 // A lookup AcoustID cannot answer is sent again with the next key, and so on
@@ -66,7 +72,7 @@ async function searchAcoustID(acoustKey, duration, fingerprint){
         const { body, statusCode } = await request(url.toString(), { headersTimeout: REQUEST_TIMEOUT, bodyTimeout: REQUEST_TIMEOUT })
         const text = await body.text()
         try { response = JSON.parse(text) }
-        catch { return { error: `HTTP ${statusCode}: ${text.trim().slice(0, 200) || 'empty answer'}`, temporary: true } }
+        catch { return { error: `HTTP ${statusCode}: ${text.trim().slice(0, 200) || 'empty answer'}`, temporary: true, tooMany: statusCode === 429 } }
     }
     catch(error){
         return { error: error.message || String(error), temporary: true }
@@ -79,6 +85,7 @@ async function searchAcoustID(acoustKey, duration, fingerprint){
             error: `${message}${code ? ` (error ${code})` : ''}`,
             invalidKey: code === INVALID_KEY || message === 'invalid API key',
             temporary: TEMPORARY_ERRORS.has(code),
+            tooMany: code === TOO_MANY_REQUESTS,
             aboutRequest: REQUEST_ERRORS.has(code)
         }
     }
@@ -113,16 +120,18 @@ const announce = entry => process.stdout.write(`${JSON.stringify(entry)}\n`)
  * them (masked); dropped, the keys AcoustID turned down; noKeysLeft, true when
  * that was every key; cutShort, 'keys' when every key failed the same lookup,
  * 'errors' when the search stopped for another error, null otherwise;
- * keyIndex, the key the next song starts with.
+ * keyIndex, the key the next song starts with; interval, the milliseconds
+ * between two lookups it starts with.
  */
 async function main(){
     const { duration, file, log } = argv
     const minScore = Number(argv['min-score']) || 0
+    let interval = Math.min(INTERVAL_MAX, Math.max(INTERVAL_DELAY, Number(argv.interval) || 0))
     const keys = String(process.env.ACOUSTID_KEY || '').split(',').map(key => key.trim()).filter(Boolean)
     let current = Math.min(Math.max(0, Math.floor(Number(argv['key-index'])) || 0), Math.max(0, keys.length - 1))
     const [minDuration, maxDuration] = String(duration).split(':').map(Number)
     const fingerprintsFile = join(consts.TEMP_FOLDER, `${trimExtension(file)}.json`)
-    const summary = { searches: 0, requests: 0, failed: 0, lastError: null, matches: [], belowMinimum: [], keysUsed: [], dropped: [], noKeysLeft: false, cutShort: null, keyIndex: 0 }
+    const summary = { searches: 0, requests: 0, failed: 0, lastError: null, matches: [], belowMinimum: [], keysUsed: [], dropped: [], noKeysLeft: false, cutShort: null, keyIndex: 0, interval }
     try {
         const { fingerprints } = JSON.parse(readFileSync(fingerprintsFile))
         const durations = []
@@ -132,7 +141,7 @@ async function main(){
         const total = offsets.length * durations.length
         if(total > 0)
             announce({ plan: { searches: total, fingerprints: offsets.length, extension: Math.max(...offsets), durations: durations.length,
-                min: durations[0], max: durations[durations.length - 1], interval: INTERVAL_DELAY / 1000 } })
+                min: durations[0], max: durations[durations.length - 1], interval: interval / 1000 } })
         const startedAt = Date.now()
         let progressAt = startedAt
         let wrongRequests = 0
@@ -168,7 +177,9 @@ async function main(){
                         ...(switching ? { nextKey: maskKey(keys[(current + 1) % keys.length]) } : {})
                     })
                     summary.requests += 1
-                    await sleep(Math.max(0, INTERVAL_DELAY - ms) / 1000)
+                    if(answer.tooMany)
+                        interval = Math.min(INTERVAL_MAX, interval + INTERVAL_STEP)
+                    await sleep(Math.max(0, interval - ms) / 1000)
                     if(answer.invalidKey){
                         keys.splice(current, 1)
                         summary.dropped.push(key)
@@ -234,6 +245,7 @@ async function main(){
         try { unlinkSync(fingerprintsFile) }
         catch { /* already gone */ }
     }
+    summary.interval = interval
     summary.noKeysLeft = keys.length === 0
     summary.keyIndex = keys.length > 0 ? current : 0
     process.stdout.write(`${JSON.stringify(summary)}\n`)

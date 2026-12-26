@@ -892,7 +892,7 @@ Os relatórios vão para uma pasta nova dentro de `logs`, no formato do `--log`,
 
 - **isal:** instalado junto com os outros pacotes do Python (`pip install -r requirements.txt`), ele deixa o carregamento dos arquivos do banco de dados cerca de três vezes mais rápido.
 - **`--no-song-limit`:** o Audfprint lê cada arquivo do banco de dados uma vez por busca, então só com o Audfprint uma busca de todas as músicas leva menos tempo do que várias buscas de 30.
-- **Junto com os modos online:** quando o `--audfprint` está no comando com `--musicbrainz`, `--audiotag` ou `--shazam`, esses buscam enquanto o Audfprint lê o banco de dados, então a busca toda leva mais ou menos o tempo da mais lenta das duas. Para cada música, os modos online vêm um depois do outro: primeiro o MusicBrainz, depois o Audiotag, depois o Shazam.
+- **Junto com os modos online:** quando o `--audfprint` está no comando com `--musicbrainz`, `--audiotag` ou `--shazam`, todos buscam ao mesmo tempo, então a busca toda leva mais ou menos o tempo do mais lento deles.
 - **`--webhook-style summary`:** uma só mensagem no Discord toma o lugar de uma mensagem por música, e o WerZatSong espera 2 segundos antes de cada mensagem. É o padrão em uma busca de mais de 30 arquivos.
 - **`--folder`** e **`--shifts 2`** deixam o Audfprint mais rápido (ver [Todas as opções](#todas-as-opções)), e o [arquivo de configurações](#o-arquivo-de-configurações-env) tem as outras configurações que mudam a velocidade dele.
 
@@ -932,7 +932,7 @@ A maioria das configurações é uma opção definida para toda busca, como `SHI
 | `SUMMARY_ORDER` | *Opcional:* a ordem das correspondências do Audfprint no `!summary`, `song` ou `strongest`, e `song` quando vazio (ver [Os arquivos da busca inteira](#os-arquivos-da-busca-inteira)). |
 | `LADDER` | *Opcional:* as escadas que dão os rótulos do Audfprint, escritas como com o `--ladder`, e `all` quando vazio (ver [Os rótulos do Audfprint](#os-rótulos-do-audfprint)). |
 | `WEBHOOK_STYLE` | *Opcional:* como os resultados do Audfprint chegam ao Discord, `songs` ou `summary`. Quando vazio, `songs` até 30 arquivos e `summary` acima disso (ver [O Audfprint no Discord](#o-audfprint-no-discord)). |
-| `SEQUENTIAL_MODES=on` | *Opcional:* roda primeiro os modos online e depois o Audfprint, em vez de tudo ao mesmo tempo. |
+| `SEQUENTIAL_MODES=on` | *Opcional:* roda primeiro os modos online, um depois do outro, e depois o Audfprint, em vez de tudo ao mesmo tempo. |
 | `FAST_INFLATE=off` | *Opcional:* não usa o isal mesmo quando ele está instalado. |
 | `VERIFY_CHECKSUMS=always` | *Opcional:* confere em toda busca se cada arquivo do banco de dados não está danificado. Sem essa configuração (e sem o isal), cada arquivo é conferido na primeira vez em que é lido e depois mais ou menos uma vez por mês, enquanto não mudar. Com o isal, cada arquivo é conferido toda vez de qualquer jeito. |
 | `DISK_PRIORITY=normal` | *Opcional, só no Windows:* lê o banco de dados com prioridade normal mesmo quando o WerZatSong herda uma prioridade de disco baixa do programa que o iniciou, o que deixa uma busca bem mais lenta. |

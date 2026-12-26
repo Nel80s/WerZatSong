@@ -309,8 +309,6 @@
     "report_attachment_write_failed": "Impossibile scrivere il report completo di \"{file}\" da allegare: {error}",
     "summary_file_write_failed": "Impossibile aggiungere i risultati a \"{file}\": {error}",
     "unsearched_summary": "In {count} di {total} file del database non è stato possibile cercare; sono elencati in {file}",
-    "worker_exited_unexpectedly": "il processo è terminato in modo imprevisto ({how})",
-    "worker_exit_code_how": "codice {code}",
     "no_audfprint_results_file": "Non è stato prodotto nessun file di risultati di {audfprint}, quindi non c'è niente da analizzare.",
     "could_not_parse_results": "Impossibile leggere il file di risultati di {audfprint}: {error}",
     "unsearched_gap_note": " ({failed} di {total} file del database non si sono potuti cercare)",

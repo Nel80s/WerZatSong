@@ -317,7 +317,7 @@ async def main(path, log, name, span, sent, max_windows, give_up_after):
         # How far the match is from this recording in speed and pitch, as a
         # fraction (0.01 is 1%), for the log.
         answer['skew'] = round(sum(skews) / len(skews), 4) if skews else None
-    print(json.dumps(answer, ensure_ascii=False))
+    print(json.dumps(answer, ensure_ascii=False), flush=True)
 
 
 def at_least_one(text):
@@ -331,13 +331,32 @@ def at_least_one(text):
     return number
 
 
+def serve(installed):
+    # Stays and searches one song after the other, so that Python and shazamio
+    # are only loaded once. The first line says which shazamio there is. Then
+    # each line that comes in is a song, as JSON with the options below, and is
+    # answered with the lines a search of that song prints. A search that fails
+    # is answered with the reason, and the next song can still be asked about.
+    import shazamio  # noqa: F401
+    announce({'ready': installed})
+    for line in sys.stdin:
+        song = json.loads(line)
+        try:
+            asyncio.run(main(song['file'], song.get('log'), song.get('name') or song['file'], song.get('span') or SPAN_SECONDS,
+                             song.get('sent'), song.get('max_windows'), song.get('give_up_after')))
+        except Exception as error:
+            announce({'failed': f'{type(error).__name__}: {error}'})
+
+
 if __name__ == '__main__':
     # WerZatSong reads the answer as UTF-8. On Windows, Python would otherwise
     # write a pipe in the system code page and break titles outside it.
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stderr.reconfigure(encoding='utf-8')
+    sys.stdin.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description='Search a WAV file (16 kHz, mono) on Shazam with shazamio, an unofficial Shazam client')
-    parser.add_argument('file', type=str)
+    parser.add_argument('file', type=str, nargs='?')
+    parser.add_argument('--serve', action='store_true', help='search the songs that come in as lines of JSON, one after the other, instead of one file')
     parser.add_argument('--log', type=str, default=None, help='file that gets every answer from Shazam, one JSON object per line')
     parser.add_argument('--name', type=str, default=None, help='name of the song in the log')
     parser.add_argument('--span', type=float, default=SPAN_SECONDS, help=f'seconds in which at most {BURST} windows go to Shazam, as the songs before this one left it')
@@ -345,7 +364,12 @@ if __name__ == '__main__':
     parser.add_argument('--max-windows', type=at_least_one, default=None, help='the most windows tried (MAX_WINDOWS), instead of enough to cover the song, at most 30')
     parser.add_argument('--give-up-after', type=at_least_one, default=None, help='how many windows with no match at all make the song one Shazam does not know (GIVE_UP_AFTER), instead of one for every 24 seconds of the song and one more for a shorter last stretch, at least 5 and at most 15')
     args = parser.parse_args()
+    if not args.file and not args.serve:
+        parser.error('a file is needed')
     installed = version('shazamio')
+    if args.serve:
+        serve(installed)
+        sys.exit()
     if tuple(int(part) for part in installed.split('.')[:3] if part.isdigit()) < MINIMUM_SHAZAMIO:
         print(installed, file=sys.stderr)
         sys.exit(TOO_OLD_EXIT)

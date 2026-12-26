@@ -1,19 +1,19 @@
 /*
- * audfprint match fan-out: the database shards (.pklz) are spread round-robin
- * over --threads worker processes, and each worker has its shards matched one at
- * a time by a Python matcher it keeps running (libs/audfprint/match_server.py,
- * the same code as `audfprint.py match`).
+ * audfprint match fan-out: the database shards (.pklz) are matched by --threads
+ * Python matchers side by side, each kept running and given one shard at a time
+ * (libs/audfprint/match_server.py, the same code as `audfprint.py match`).
  *
  * A shard that cannot be matched (a corrupt or truncated .pklz, a MemoryError,
  * a shard deleted mid-run) is reported and skipped; it never takes the run
- * down with it, and the primary never waits for a shard that cannot report.
+ * down with it, and nothing waits for a shard that cannot report.
  *
  * Scheduling and temp files:
- *   - scheduling is round-robin: shard i goes to worker i % threads, in order;
- *   - a shard being matched has a temp/<shard>.match.txt, created before its
- *     match starts and deleted once its results are folded in (the 2nd, 3rd ...
- *     shard with the same file name uses temp/<shard>~2.match.txt, ~3 ...; see
- *     assignMatchFiles);
+ *   - a matcher that is free gets the next shard in order, so none is idle
+ *     while there are shards left;
+ *   - the matches of a shard come with the matcher's reply. When there are many,
+ *     or they take a while, they are in temp/<shard>.match.txt instead, deleted
+ *     once they are folded in (the 2nd, 3rd ... shard with the same file name
+ *     uses temp/<shard>~2.match.txt, ~3 ...; see assignMatchFiles);
  *   - each finished shard prints "(n/total) Analysis completed for: <shard>".
  *
  * Output: temp/_results.ndjson and temp/_failed_pklzs.txt (one
@@ -35,30 +35,35 @@
  * Load speed: checksums are verified once.
  * Every .pklz is a gzip file, and verifying its CRC32 costs about a quarter
  * of loading it. The matcher reports each file whose checksum it verified
- * (size and modification time, read from the open file), the primary keeps
- * them in cache/pklz-verified.json, and on later searches sends that back
- * with the file: if the file still has that size and time, the matcher skips
+ * (size and modification time, read from the open file). They are kept in
+ * cache/pklz-verified.json, and later searches send them back with the file:
+ * if the file still has that size and time, the matcher skips
  * the CRC32 (libs/audfprint/hash_table.py, _read_pklz; the deflate data and
  * every length are still checked). A file is verified again when it changes
  * and anyway every CHECKSUM_REVERIFY_DAYS days, give or take half, so that not
  * all files come due at once. VERIFY_CHECKSUMS=always (environment or .env)
  * verifies every file on every search.
  *
- * Read ahead: with each shard a worker tells its matcher which shard it will
- * ask for next, and the matcher reads that file while it matches the current
- * one (libs/audfprint/match_server.py).
+ * Read ahead: with each shard a matcher is told which shard it will be asked
+ * for next, and reads that file while it matches the current one
+ * (libs/audfprint/match_server.py).
+ *
+ * Started ahead: werzatsong.js starts this program with --wait while it still
+ * checks the tools and prepares the songs, and FIRST_MATCHERS matchers start
+ * with it, as Python takes a moment to load. The options then come as a line of
+ * JSON on stdin, { threads, timeout, resumeFrom }, when there is something to
+ * search. When stdin ends, werzatsong.js is gone, and this program ends too.
  *
  * --timeout <seconds>: a shard whose matcher has not answered by then is
  * reported as failed and its matcher stopped (the next shard starts a new one),
- * instead of one hung Python holding up its worker for good. --timeout 0 sets
+ * instead of one hung Python holding up the search for good. --timeout 0 sets
  * no limit: werzatsong.js gives it to a search of .afpt and .afpk files alone,
  * which can have any number of them.
  */
 
 const dotenv = require('dotenv')
 const { spawn } = require('node:child_process')
-const cluster = require('node:cluster')
-const { appendFileSync, closeSync, existsSync, ftruncateSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
+const { appendFileSync, closeSync, existsSync, ftruncateSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const readline = require('node:readline')
 const { hideBin } = require('yargs/helpers')
@@ -77,10 +82,12 @@ const CHECKPOINT_FILE = join(consts.TEMP_FOLDER, '_checkpoint.ndjson')
 const CHECKPOINT_VERSION = 3
 const APPEND_CHUNK_BYTES = 1 << 20
 const STDERR_TAIL_BYTES = 4096
+const FIRST_MATCHERS = 3
 // Between a minute and a day, or null for no limit (--timeout 0). Node's
 // timers hold at most 2^31 - 1 ms (24.8 days) and fire at once when given
 // more, which would fail every shard at once.
-const SHARD_TIMEOUT_MS = Number(argv.timeout) === 0 ? null : Math.min(Math.max(60, Number(argv.timeout) || 900), 24 * 60 * 60) * 1000
+const timeoutMs = seconds => Number(seconds) === 0 ? null : Math.min(Math.max(60, Number(seconds) || 900), 24 * 60 * 60) * 1000
+let shardTimeoutMs = null
 
 const MATCH_SUFFIX = '.match.txt'
 
@@ -117,22 +124,34 @@ function splitCommand(command){
 }
 
 /* ---------------------------------------------------------------------------
- * Worker side
+ * The matchers
  *
- * Each worker keeps one Python matcher running and hands it one shard at a
- * time, so Python's start-up and imports (numpy, scipy, joblib) happen once
- * per matcher instead of once per shard. The matcher runs the command line's
- * own code, so what it writes for a shard is what `audfprint.py match` prints
- * for it. If it dies, only the
- * shard it was on is lost and the next shard starts a new one; every
- * SHARDS_PER_MATCHER shards it is replaced anyway, so nothing it holds can
- * build up over a long run.
+ * Each matcher is one Python kept running and handed one shard at a time, so
+ * Python's start-up and imports happen once per matcher instead of once per
+ * shard. It runs the command line's own code, so what it finds in a shard is
+ * what `audfprint.py match` prints for it. If it dies, only the shard it was on
+ * is lost and the next shard starts a new one; every SHARDS_PER_MATCHER shards
+ * it is replaced anyway, so nothing it holds can build up over a long run.
  * ------------------------------------------------------------------------ */
 
 const MATCH_SERVER = join(dirname(consts.AUDFPRINT_PROGRAM), 'match_server.py')
 const SHARDS_PER_MATCHER = 500
 
-let matcher = null
+// Every Python that has not ended yet.
+const running = new Set()
+
+// Matchers started ahead that no lane has taken yet.
+const spare = []
+
+// The matcher of a lane (see runLane) that has none.
+function newMatcher(){
+    while(spare.length > 0){
+        const state = spare.shift()
+        if(!state.gone)
+            return state
+    }
+    return startMatcher()
+}
 
 function startMatcher(){
     const state = { child: null, pending: null, served: 0, stderrTail: '', gone: false, reason: null }
@@ -141,8 +160,7 @@ function startMatcher(){
             return
         state.gone = true
         state.reason = reason
-        if(matcher === state)
-            matcher = null
+        running.delete(state)
         const pending = state.pending
         state.pending = null
         if(pending){
@@ -168,6 +186,7 @@ function startMatcher(){
         return state
     }
     const child = state.child
+    running.add(state)
     // Replies are single JSON lines; anything else on stdout is ignored.
     readline.createInterface({ input: child.stdout }).on('line', line => {
         if(!line.startsWith('{'))
@@ -179,9 +198,10 @@ function startMatcher(){
         if(!pending || reply.dbase !== pending.fingerprint)
             return
         state.pending = null
+        const output = typeof reply.output === 'string' ? reply.output : null
         pending.resolve(reply.ok === true
-            ? { ok: true, verified: reply.verified === true && Number.isSafeInteger(reply.size) && /^\d+$/.test(String(reply.mtime_ns)) ? [reply.size, String(reply.mtime_ns)] : null }
-            : { ok: false, error: reply.error || t('unknown_error') })
+            ? { ok: true, output, verified: reply.verified === true && Number.isSafeInteger(reply.size) && /^\d+$/.test(String(reply.mtime_ns)) ? [reply.size, String(reply.mtime_ns)] : null }
+            : { ok: false, output, error: reply.error || t('unknown_error') })
     })
     child.stderr.on('data', chunk => {
         state.stderrTail = (state.stderrTail + chunk.toString()).slice(-STDERR_TAIL_BYTES)
@@ -192,38 +212,46 @@ function startMatcher(){
     return state
 }
 
-// Resolves { ok, error }. Never rejects: a failure here must cost one shard,
-// not the worker and everything still queued behind it.
-function matchFingerprint({ fingerprint, matchFile, trusted }, next){
+// Lets a matcher that has nothing left to do end, with the memory it holds.
+function endMatcher(state){
+    if(state && !state.gone)
+        state.child.stdin.end()
+}
+
+// Resolves { ok, output, error }. Never rejects: a failure here must cost one
+// shard, not the matcher and everything still to come. next: the file this
+// matcher is most likely asked for after this one.
+function matchFingerprint(lane, { fingerprint, matchFile, trusted }, next){
     return new Promise(resolve => {
-        // Created before the matcher starts on it, so a temp/ that cannot be
-        // written fails this shard here. The matcher appends the shard's
-        // output to it.
-        try { closeSync(openSync(matchFile, 'a')) }
+        // Only what this match writes may be in it.
+        try { rmSync(matchFile, { force: true }) }
         catch(error){ return resolve({ ok: false, error: t('match_output_unwritable', { error: error.message }) }) }
-        if(matcher && matcher.served >= SHARDS_PER_MATCHER){
-            matcher.child.stdin.end() // end of input: that python exits
-            matcher = null
+        if(lane.matcher && lane.matcher.served >= SHARDS_PER_MATCHER){
+            endMatcher(lane.matcher)
+            lane.matcher = null
         }
-        if(!matcher)
-            matcher = startMatcher()
-        const state = matcher
-        if(state.gone)
+        if(!lane.matcher || lane.matcher.gone)
+            lane.matcher = newMatcher()
+        const state = lane.matcher
+        if(state.gone){
+            lane.matcher = null
             return resolve({ ok: false, error: state.reason })
+        }
         // A matcher that does not answer in time is stopped; the shard counts
         // as failed and the next one gets a fresh matcher.
-        const timer = SHARD_TIMEOUT_MS === null ? null : setTimeout(() => {
+        const timer = shardTimeoutMs === null ? null : setTimeout(() => {
             if(state.pending?.fingerprint !== fingerprint)
                 return
             state.pending = null
-            if(matcher === state)
-                matcher = null
+            if(lane.matcher === state)
+                lane.matcher = null
             state.gone = true
+            running.delete(state)
             state.reason = t('matcher_stopped_timeout')
             try { state.child.kill() }
             catch { /* already gone */ }
-            resolve({ ok: false, error: t('matcher_timeout', { minutes: Math.round(SHARD_TIMEOUT_MS / 60000) }) })
-        }, SHARD_TIMEOUT_MS)
+            resolve({ ok: false, error: t('matcher_timeout', { minutes: Math.round(shardTimeoutMs / 60000) }) })
+        }, shardTimeoutMs)
         state.pending = { fingerprint, resolve: result => { clearTimeout(timer); resolve(result) } }
         state.served += 1
         const request = { dbase: fingerprint, out: matchFile }
@@ -235,31 +263,8 @@ function matchFingerprint({ fingerprint, matchFile, trusted }, next){
     })
 }
 
-function runWorker(){
-    // A worker ends this way when the search is stopped (werzatsong.js gone
-    // with its primary). Its matcher would otherwise finish the database file
-    // it is on first, and write into temp/ after a new search had emptied it.
-    process.on('exit', () => {
-        try { matcher?.child?.kill() }
-        catch { /* already gone */ }
-    })
-    process.on('message', async ({ tasks }) => {
-        for(let index = 0; index < tasks.length; index++){
-            const task = tasks[index]
-            let result
-            try {
-                result = await matchFingerprint(task, tasks[index + 1]?.fingerprint)
-            }
-            catch(error){
-                result = { ok: false, error: error.message }
-            }
-            process.send({ status: 'done', fingerprint: task.fingerprint, ok: result.ok, error: result.error || null, verified: result.verified || null })
-        }
-    })
-}
-
 /* ---------------------------------------------------------------------------
- * Primary side
+ * The search
  * ------------------------------------------------------------------------ */
 
 // Writes all of text at the end of the results file (results: { fd, size },
@@ -280,11 +285,13 @@ function writeAll(results, text){
 // the database file several times for it (at other offsets): those lines
 // become one match with the most aligned hashes, counter saying how many
 // there were. fingerprint: the database file's path, kept with each match
-// (pklz_path) so werzatsong.js can look up who made it. On an error, the
-// results file is cut back to where it was, so a shard is either all in or
-// not at all.
-async function appendMatches(resultsFile, basenameFingerprint, results, fingerprint){
-    if(!existsSync(resultsFile))
+// (pklz_path) so werzatsong.js can look up who made it. output: the matches
+// that came with the matcher's reply; what it wrote is in resultsFile. On an
+// error, the results file is cut back to where it was, so a shard is either all
+// in or not at all.
+async function appendMatches(resultsFile, output, basenameFingerprint, results, fingerprint){
+    const written = !output && existsSync(resultsFile)
+    if(!output && !written)
         return
     const startedAt = results.size
     let unreadable = 0
@@ -302,7 +309,7 @@ async function appendMatches(resultsFile, basenameFingerprint, results, fingerpr
         pairs = new Map()
     }
     try {
-        for await(const line of readLines(resultsFile)){
+        for await(const line of written ? readLines(resultsFile) : output.split('\n')){
             if(!line.startsWith('{'))
                 continue
             let parsed
@@ -337,8 +344,10 @@ async function appendMatches(resultsFile, basenameFingerprint, results, fingerpr
         catch { /* the checkpoint still names the length to go back to */ }
         throw error
     }
-    try { unlinkSync(resultsFile) }
-    catch { /* already gone; nothing to add twice */ }
+    if(written){
+        try { unlinkSync(resultsFile) }
+        catch { /* already gone; nothing to add twice */ }
+    }
     if(unreadable > 0)
         // stderr, so the orchestrator shows it as a warning: matches were lost
         console.error(t('worker_unreadable_lines', { count: unreadable, file: basenameFingerprint }))
@@ -426,8 +435,9 @@ function reverifyAfterMs(path){
     return CHECKSUM_REVERIFY_DAYS * (0.5 + (hash % 1000) / 1000) * 24 * 60 * 60 * 1000
 }
 
-function runPrimary(){
-    const threads = Math.max(1, Math.floor(Number(argv.threads)) || 1)
+function run(options){
+    const threads = Math.max(1, Math.floor(Number(options.threads)) || 1)
+    shardTimeoutMs = timeoutMs(options.timeout)
     const fingerprints = readFileSync(consts.PKLZS_FILE, 'utf-8').split('\n').map(line => line.trim()).filter(Boolean)
     const tasks = assignMatchFiles(fingerprints)
     const verified = VERIFY_ALWAYS ? {} : readVerified()
@@ -451,16 +461,14 @@ function runPrimary(){
         }
         catch(error){ console.error(t('verified_list_save_failed', { error: error.message })) }
     }
-    const matchFiles = new Map(tasks.map(task => [task.fingerprint, task.matchFile]))
     const total = fingerprints.length
-    const earlier = argv['resume-from']
-        ? readCheckpoint(String(argv['resume-from']))
+    const earlier = options.resumeFrom
+        ? readCheckpoint(String(options.resumeFrom))
         : { done: [], ndjsonBytes: 0, text: `${JSON.stringify({ version: CHECKPOINT_VERSION })}\n` }
     // { fingerprint, error } for every shard earlier attempts finished.
     const failures = earlier.done.filter(entry => entry.error).map(({ fingerprint, error }) => ({ fingerprint, error }))
     const wholeSearch = total + earlier.done.length
     let finished = 0
-    let exiting = false
 
     // A new search starts the results file empty; a resumed one cuts it back
     // to the checkpoint's length, and stops when it is shorter than that.
@@ -474,7 +482,7 @@ function runPrimary(){
         results.size = earlier.ndjsonBytes
     }
     catch(error){
-        console.error(t('resume_from_failed', { file: String(argv['resume-from'] || consts.RESULTS_FILE), error: error.message }))
+        console.error(t('resume_from_failed', { file: String(options.resumeFrom || consts.RESULTS_FILE), error: error.message }))
         process.exit(1)
     }
     writeFileSync(FAILED_FILE, '', 'utf-8')
@@ -511,10 +519,10 @@ function runPrimary(){
     // Adding results is serialised: each shard's file is read completely and
     // added before the next one starts, and the run ends only after the last.
     let foldChain = Promise.resolve()
-    const fold = (fingerprint, error) => {
+    const fold = ({ fingerprint, matchFile }, output, error) => {
         const basenameFingerprint = basename(fingerprint)
         foldChain = foldChain
-            .then(() => appendMatches(matchFiles.get(fingerprint), basenameFingerprint, results, fingerprint))
+            .then(() => appendMatches(matchFile, output, basenameFingerprint, results, fingerprint))
             .then(() => {
                 unwritten += `${JSON.stringify({ fingerprint, error: error || null, ndjsonBytes: results.size })}\n`
                 writeCheckpoint()
@@ -530,10 +538,7 @@ function runPrimary(){
     }
     const flushTimer = setInterval(saveVerified, 60_000)
 
-    const finishIfDone = async () => {
-        if(exiting || finished < total)
-            return
-        exiting = true
+    const finish = async () => {
         await foldChain
         clearInterval(flushTimer)
         writeCheckpoint()
@@ -545,8 +550,6 @@ function runPrimary(){
             catch(error){ console.error(t('unsearched_list_failed', { error: error.message })) }
             console.error(t('unsearched_summary', { count: failures.length, total: wholeSearch, file: FAILED_FILE }))
         }
-        for(const worker of Object.values(cluster.workers))
-            worker.kill()
         process.exit(0)
     }
 
@@ -556,56 +559,75 @@ function runPrimary(){
         console.error(t('analysis_failed', { completed: finished, total, file: basename(fingerprint), error }))
     }
 
-    if(total === 0){
-        finishIfDone()
-        return
+    const done = (task, result) => {
+        const { fingerprint } = task
+        finished += 1
+        const error = result.ok ? null : (result.error || t('unknown_error'))
+        if(result.ok && Array.isArray(result.verified) && !VERIFY_ALWAYS){
+            verified[fingerprint] = [result.verified[0], result.verified[1], Date.now()]
+            verifiedDirty = true
+        }
+        if(result.ok)
+            console.log(t('analysis_completed', { completed: finished, total, file: basename(fingerprint) }))
+        else
+            recordFailure(fingerprint, error)
+        // Fold even a failed shard: whatever it printed before failing is still valid.
+        fold(task, result.output, error)
     }
 
-    const chunks = Array.from({ length: threads }, () => [])
-    tasks.forEach((task, index) => {
-        chunks[index % threads].push(task)
-    })
-
-    for(const chunk of chunks){
-        if(chunk.length === 0)
-            continue
-        const remaining = new Set(chunk.map(task => task.fingerprint))
-        const worker = cluster.fork()
-        worker.send({ tasks: chunk })
-        worker.on('message', message => {
-            if(message.status !== 'done' || !remaining.delete(message.fingerprint))
-                return
-            finished += 1
-            const basenameFingerprint = basename(message.fingerprint)
-            const error = message.ok ? null : (message.error || t('unknown_error'))
-            if(message.ok && Array.isArray(message.verified) && !VERIFY_ALWAYS){
-                verified[message.fingerprint] = [message.verified[0], message.verified[1], Date.now()]
-                verifiedDirty = true
+    // A lane has one matcher, which gets the next shard when it is done with
+    // one. The shard after that is set aside for it, as it reads that file
+    // ahead; a lane with nothing left takes the one set aside for another.
+    // Every lane has its first shard before any is set aside.
+    let position = 0
+    const nextTask = () => position < total ? tasks[position++] : null
+    const lanes = Array.from({ length: Math.min(threads, total) }, () => ({ matcher: null, aside: nextTask() }))
+    const takeTask = lane => {
+        let task = lane.aside || nextTask()
+        lane.aside = null
+        if(!task){
+            const other = lanes.find(({ aside }) => aside !== null)
+            if(other){
+                task = other.aside
+                other.aside = null
             }
-            if(message.ok)
-                console.log(t('analysis_completed', { completed: finished, total, file: basenameFingerprint }))
-            else
-                recordFailure(message.fingerprint, error)
-            // Fold even a failed shard: whatever it printed before failing is still valid.
-            fold(message.fingerprint, error).then(finishIfDone)
-        })
-        // A worker that dies with shards left would otherwise leave the run
-        // waiting for them forever. Count them as failed and carry on.
-        worker.on('exit', (code, signal) => {
-            if(exiting || remaining.size === 0)
-                return
-            const reason = t('worker_exited_unexpectedly', { how: signal || t('worker_exit_code_how', { code }) })
-            for(const fingerprint of remaining){
-                finished += 1
-                recordFailure(fingerprint, reason)
-            }
-            remaining.clear()
-            finishIfDone()
-        })
+        }
+        if(task)
+            lane.aside = nextTask()
+        return task
     }
+    const runLane = async lane => {
+        for(let task = takeTask(lane); task; task = takeTask(lane)){
+            let result
+            try { result = await matchFingerprint(lane, task, lane.aside?.fingerprint) }
+            catch(error){ result = { ok: false, error: error.message } }
+            done(task, result)
+        }
+        endMatcher(lane.matcher)
+    }
+    const searching = lanes.map(runLane)
+    // Every lane has its matcher now, so no other one is needed.
+    spare.splice(0).forEach(endMatcher)
+    Promise.all(searching).then(finish)
 }
 
-if(cluster.isPrimary)
-    runPrimary()
+// When the search is stopped, its matchers stop too: they would otherwise
+// finish the database file they are on first, and write into temp/ after a new
+// search had emptied it. When this program is ended so fast that it cannot do
+// this, they notice by themselves (see match_server.py).
+process.on('exit', () => {
+    for(const { child } of running){
+        try { child.kill() }
+        catch { /* already gone */ }
+    }
+})
+
+if(argv.wait){
+    for(let i = 0; i < FIRST_MATCHERS; i++)
+        spare.push(startMatcher())
+    const input = readline.createInterface({ input: process.stdin })
+    input.once('line', line => run(JSON.parse(line)))
+    input.on('close', () => process.exit(1))
+}
 else
-    runWorker()
+    run({ threads: argv.threads, timeout: argv.timeout, resumeFrom: argv['resume-from'] })

@@ -309,8 +309,6 @@
     "report_attachment_write_failed": "Could not write the full report of \"{file}\" for attaching: {error}",
     "summary_file_write_failed": "Could not add the results to \"{file}\": {error}",
     "unsearched_summary": "{count} of {total} database file(s) could not be searched; listed in {file}",
-    "worker_exited_unexpectedly": "worker exited unexpectedly ({how})",
-    "worker_exit_code_how": "code {code}",
     "no_audfprint_results_file": "No {audfprint} results file was produced, so there is nothing to analyze.",
     "could_not_parse_results": "Could not parse the {audfprint} results file: {error}",
     "unsearched_gap_note": " ({failed} of {total} database file(s) could not be searched)",

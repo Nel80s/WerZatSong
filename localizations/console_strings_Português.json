@@ -309,8 +309,6 @@
     "report_attachment_write_failed": "Não foi possível gravar o relatório completo de \"{file}\" para anexar: {error}",
     "summary_file_write_failed": "Não foi possível adicionar os resultados a \"{file}\": {error}",
     "unsearched_summary": "{count} de {total} arquivo(s) do banco de dados não puderam ser pesquisados; estão listados em {file}",
-    "worker_exited_unexpectedly": "o worker terminou inesperadamente ({how})",
-    "worker_exit_code_how": "código {code}",
     "no_audfprint_results_file": "Nenhum arquivo de resultados do {audfprint} foi gerado, então não há nada para analisar.",
     "could_not_parse_results": "Não foi possível analisar o arquivo de resultados do {audfprint}: {error}",
     "unsearched_gap_note": " ({failed} de {total} arquivo(s) do banco de dados não puderam ser pesquisados)",

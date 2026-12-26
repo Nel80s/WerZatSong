@@ -29,8 +29,12 @@ const execFileP = promisify(execFile)
 
 const MIN_NODE = [18, 15, 0]    // os.availableParallelism() needs 18.14, fs.statfsSync() 18.15
 const MIN_PYTHON = [3, 8, 0]
-// What audfprint.py imports at start-up; any one missing and nothing is matched.
-const PYTHON_MODULES = ['numpy', 'scipy', 'docopt', 'psutil', 'joblib']
+// What requirements.txt installs for audfprint. A search loads numpy and docopt.
+// The others are only for things audfprint can do that WerZatSong does not use:
+// they are looked for but not loaded, which would take longer than all the rest
+// of the check.
+const PYTHON_MODULES = ['numpy', 'docopt', 'scipy', 'psutil', 'joblib']
+const PYTHON_MODULES_LOADED = ['numpy', 'docopt']
 // The code that turns audio into a query fingerprint: audfprint.py (option
 // defaults such as --density, and precompute itself), the analyzer, the
 // decoder wrapper and the spectrogram.
@@ -39,24 +43,40 @@ const RECIPE_VERSION = 1
 const PROBE_TIMEOUT_MS = 120_000
 
 const PYTHON_PROBE = `
-import json, shutil, subprocess, sys
+import importlib, importlib.util, json, shutil, subprocess, sys, threading
+decoder = {"path": shutil.which("ffmpeg"), "version": None}
+def ask_decoder():
+    try:
+        done = subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=60)
+        lines = done.stdout.decode("utf-8", "replace").splitlines()
+        if done.returncode == 0 and lines:
+            decoder["version"] = lines[0].strip()
+        else:
+            decoder["error"] = "exit code %d" % done.returncode
+    except Exception as error:
+        decoder["error"] = "%s: %s" % (type(error).__name__, error)
+asking = threading.Thread(target=ask_decoder)
+asking.start()
+def installed_version(name):
+    if importlib.util.find_spec(name) is None:
+        raise ModuleNotFoundError(name)
+    from importlib.metadata import version
+    return version(name)
 info = {"version": sys.version.split()[0], "executable": sys.executable, "modules": {}, "missing": []}
 for name in ${JSON.stringify(PYTHON_MODULES)}:
     try:
-        module = __import__(name)
-        info["modules"][name] = str(getattr(module, "__version__", "unknown"))
+        found = None
+        if name not in ${JSON.stringify(PYTHON_MODULES_LOADED)}:
+            try:
+                found = installed_version(name)
+            except ModuleNotFoundError:
+                pass
+        if not found:
+            found = getattr(importlib.import_module(name), "__version__", "unknown")
+        info["modules"][name] = str(found)
     except Exception as error:
         info["missing"].append("%s (%s)" % (name, type(error).__name__))
-decoder = {"path": shutil.which("ffmpeg"), "version": None}
-try:
-    done = subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=60)
-    lines = done.stdout.decode("utf-8", "replace").splitlines()
-    if done.returncode == 0 and lines:
-        decoder["version"] = lines[0].strip()
-    else:
-        decoder["error"] = "exit code %d" % done.returncode
-except Exception as error:
-    decoder["error"] = "%s: %s" % (type(error).__name__, error)
+asking.join()
 info["decoder"] = decoder
 sys.stdout.write(json.dumps(info))
 `
@@ -100,8 +120,17 @@ async function checkToolchain(commands, needs){
     if(!running || !atLeast(running, MIN_NODE))
         result.problems.push(t('tool_node_too_old', { version: process.version, minimum: showVersion(MIN_NODE) }))
 
+    // All started at once and looked at one after the other, so what is wrong is
+    // always reported in the same order. A failure waits for its turn.
+    const start = asked => { asked.catch(() => {}); return asked }
+    const asked = {
+        node: start(run(commands.node, ['--version'])),
+        python: needs.python || needs.pythonModules || needs.decoder ? start(run(commands.python, ['-c', PYTHON_PROBE])) : null,
+        trimmer: needs.trimmer ? start(run(commands.ffmpeg, ['-version'])) : null
+    }
+
     try {
-        const version = firstLine(await run(commands.node, ['--version']))
+        const version = firstLine(await asked.node)
         result.workerNode = version
         const parsed = parseVersion(version)
         if(!parsed || !atLeast(parsed, MIN_NODE))
@@ -111,9 +140,9 @@ async function checkToolchain(commands, needs){
         report(needs.workerNode, t('tool_worker_node_cannot_run', { command: commands.node.exe, error: error.message.split('\n')[0] }))
     }
 
-    if(needs.python || needs.pythonModules || needs.decoder){
+    if(asked.python){
         try {
-            const info = JSON.parse(await run(commands.python, ['-c', PYTHON_PROBE]))
+            const info = JSON.parse(await asked.python)
             result.python = info
             result.decoder = info.decoder
             const parsed = parseVersion(info.version)
@@ -133,7 +162,7 @@ async function checkToolchain(commands, needs){
 
     if(needs.trimmer){
         try {
-            result.trimmer = firstLine(await run(commands.ffmpeg, ['-version']))
+            result.trimmer = firstLine(await asked.trimmer)
         }
         catch(error){
             result.problems.push(t('tool_trimmer_cannot_run', { command: commands.ffmpeg.exe, error: error.message.split('\n')[0] }))
@@ -163,6 +192,10 @@ async function shazamioVersion(python){
     let version = null
     try { version = firstLine(await run(python, ['-c', SHAZAMIO_PROBE])) || null }
     catch { /* not installed, or it does not load */ }
+    return shazamioStatus(version)
+}
+
+function shazamioStatus(version){
     const parsed = parseVersion(version)
     return { version, recent: Boolean(parsed && atLeast(parsed, MIN_SHAZAMIO)) }
 }
@@ -211,4 +244,4 @@ function fingerprintRecipe(result, audfprintDir, trimming, trimEncoding = null){
     return crypto.createHash('sha1').update(JSON.stringify(recipe)).digest('hex').slice(0, 10)
 }
 
-module.exports = { MIN_NODE, MIN_PYTHON, checkToolchain, describeToolchain, fingerprintRecipe, shazamioVersion }
+module.exports = { MIN_NODE, MIN_PYTHON, checkToolchain, describeToolchain, fingerprintRecipe, shazamioStatus, shazamioVersion }

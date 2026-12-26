@@ -2,9 +2,9 @@
 """
 match_server.py - LOCAL ADDITION to audfprint (not upstream).
 
-`audfprint.py match`, kept running. Each worker thread of scripts/audfprint.js
-starts this once and hands it one database file at a time, so Python's
-start-up and the imports of numpy, scipy and joblib happen once per process
+`audfprint.py match`, kept running. scripts/audfprint.js starts one of these for
+each thread and hands it one database file at a time, so Python's
+start-up and the imports (numpy above all) happen once per process
 instead of once for each of the tens of thousands of database files of a
 search.
 
@@ -27,10 +27,15 @@ Usage:
              --search-depth 10000 --list temp/_afpts.txt
 
 Protocol, one JSON object per line:
-    stdin   {"dbase": "<.pklz path>", "out": "<file to append that file's output to>"}
-    stdout  {"dbase": "<same>", "ok": true}
-            {"dbase": "<same>", "ok": false, "error": "<one line>"}
-End of stdin ends the process.
+    stdin   {"dbase": "<.pklz path>", "out": "<file for a long output>"}
+    stdout  {"dbase": "<same>", "ok": true, "output": "<its matches>"}
+            {"dbase": "<same>", "ok": false, "error": "<one line>",
+             "output": "<the matches found before the error>"}
+"output" has the lines of the matches, one JSON object each. A long output, or
+one that takes a while, goes into the file "out" names instead, a piece at a
+time, and "output" is then null: see _Output.
+When stdin ends, nothing more will be asked, or scripts/audfprint.js is gone: the
+process ends at once, in the middle of a file too.
 
 LOCAL MODIFICATION (load speed): a request may add
 "trusted": [size, "mtime_ns"], what this file was when its checksum was last
@@ -67,8 +72,10 @@ from __future__ import division, print_function
 
 import contextlib
 import gc
+import io
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -175,6 +182,56 @@ class _ReadAhead(object):
         return box['loaded']
 
 
+class _Output(io.TextIOBase):
+    """ What matching one database file prints. Kept in memory and sent with
+        the reply, as opening a file for every database file takes longer than
+        matching some of them. Once it is long, or the file has been matched for
+        a while, it goes into <path> piece by piece, so little of it is lost if
+        this process is stopped. """
+    MAX_KEPT = 256 << 10
+    MAX_SECONDS = 2.0
+
+    def __init__(self, path):
+        super(_Output, self).__init__()
+        self._path = path
+        self._file = None
+        self._parts = []
+        self._size = 0
+        self._since = time.monotonic()
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        self._parts.append(text)
+        self._size += len(text)
+        if text.endswith('\n') and (
+                self._size > self.MAX_KEPT
+                or time.monotonic() - self._since > self.MAX_SECONDS):
+            self._spill()
+        return len(text)
+
+    def _spill(self):
+        if self._file is None:
+            self._file = open(self._path, 'w', encoding='utf-8')
+        self._file.write(''.join(self._parts))
+        self._file.flush()
+        self._parts = []
+        self._size = 0
+        self._since = time.monotonic()
+
+    def finish(self):
+        """ The lines of the matches, or None when they are in the file. """
+        if self._file is not None:
+            try:
+                self._spill()
+            finally:
+                self._file.close()
+            return None
+        return ''.join(line + '\n' for line in ''.join(self._parts).split('\n')
+                       if line.startswith('{'))
+
+
 def _set_disk_priority():
     """ DISK_PRIORITY=normal: read at normal I/O priority (see the top). """
     if os.name != 'nt':
@@ -196,9 +253,22 @@ def _set_disk_priority():
         pass
 
 
+_stdout = sys.stdout    # while a file is matched, sys.stdout is an _Output
+
+
 def _reply(message):
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
+    _stdout.write(json.dumps(message) + "\n")
+    _stdout.flush()
+
+
+def _read_requests(requests):
+    """ Every line of stdin, read beside the matching. """
+    for line in sys.stdin:
+        if line.strip():
+            requests.put(line)
+    # See the top: nobody is left to read the answer, and a search started
+    # since may be using temp/.
+    os._exit(0)
 
 
 def match_one(args, analyzer, matcher, report, dbasename, trusted=None,
@@ -261,14 +331,11 @@ def main(argv):
     hash_table.reuse_table_memory()
     read_ahead = _ReadAhead()
     _set_disk_priority()
+    requests = queue.Queue()
+    threading.Thread(target=_read_requests, args=(requests,), daemon=True).start()
 
     while True:
-        line = sys.stdin.readline()
-        if not line:
-            break
-        line = line.strip()
-        if not line:
-            continue
+        line = requests.get()
         try:
             request = json.loads(line)
             dbasename, out = request["dbase"], request["out"]
@@ -283,10 +350,12 @@ def main(argv):
         preloaded = [read_ahead.take(dbasename)]
         if following:
             read_ahead.start(following)
+        output = _Output(out)
         try:
-            with open(out, "a", encoding="utf-8") as output, contextlib.redirect_stdout(output):
+            with contextlib.redirect_stdout(output):
                 loaded = match_one(args, analyzer, matcher, report, dbasename,
                                    trusted, preloaded)
+            matches = output.finish()
         except Exception as error:
             # One unreadable or oversized file costs that file, not the process.
             traceback.print_exc(file=sys.stderr)
@@ -294,9 +363,14 @@ def main(argv):
             del preloaded[:]
             gc.collect()
             last = traceback.format_exception_only(type(error), error)[-1].strip()
-            _reply({"dbase": dbasename, "ok": False, "error": last})
+            try:
+                matches = output.finish()
+            except Exception:
+                matches = ''
+            _reply({"dbase": dbasename, "ok": False, "error": last,
+                    "output": matches})
             continue
-        _reply({"dbase": dbasename, "ok": True,
+        _reply({"dbase": dbasename, "ok": True, "output": matches,
                 "verified": bool(loaded.get("verified")),
                 "size": loaded.get("size"),
                 "mtime_ns": str(loaded.get("mtime_ns"))})

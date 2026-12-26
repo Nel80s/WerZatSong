@@ -26,8 +26,6 @@ import threading
 import time
 
 import numpy as np
-# For wavread fallback.
-import scipy.io.wavfile as wav
 
 # LOCAL ADDITION: messages in WerZatSong's language, see wzs_i18n.py
 try:
@@ -56,6 +54,8 @@ SONG_FORMATS = ('aac,ac3,aiff,amr,ape,asf,au,avi,caf,dsf,dts,dtshd,eac3,'
 
 def wavread(filename):
   """Read in audio data from a wav file.  Return d, sr."""
+  # LOCAL MODIFICATION (start-up): only needed here, slow to load.
+  import scipy.io.wavfile as wav
   # Read in wav file.
   samplerate, wave_data = wav.read(filename)
   # Normalize short ints to floats in range [-1..1).

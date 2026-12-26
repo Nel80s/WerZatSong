@@ -18,7 +18,6 @@ import sys
 import zlib
 
 import numpy as np
-import scipy.io
 
 # LOCAL ADDITION: messages in WerZatSong's language, see wzs_i18n.py
 try:
@@ -759,9 +758,28 @@ class HashTable(object):
         if hashes.ndim != 2 or hashes.shape[0] == 0:
             return np.zeros((0, 4), np.int32)
         if self.table.dtype != np.uint32:
-            # The sort key below packs a value into 32 bits.
+            # The sort key of _find_hits() packs a value into 32 bits.
             return self._get_hits_whole_buckets(hashes)
-        maxtimemask = (1 << self.maxtimebits) - 1
+        found = self._find_hits(hashes)
+        if found is None:
+            return np.empty((0, 4), np.int32)
+        rows, tabvals, q_times, q_hashes = found
+        hits = np.empty((len(rows), 4), np.int32)
+        # Make external IDs start from 0.
+        hits[:, 0] = (tabvals >> self.maxtimebits) - 1
+        hits[:, 1] = (tabvals & ((1 << self.maxtimebits) - 1)) - q_times[rows]
+        hits[:, 2] = q_hashes[rows]
+        hits[:, 3] = q_times[rows]
+        return hits
+
+    def _find_hits(self, hashes):
+        """ For get_hits() and get_id_skews(): (the query row of each hit, its
+            table value, the queries' times, their hashes), or None when there
+            are none or the table is not uint32. """
+        hashes = np.asarray(hashes)
+        if (hashes.ndim != 2 or hashes.shape[0] == 0
+                or self.table.dtype != np.uint32):
+            return None
         hashmask = (1 << self.hashbits) - 1
         q_times = hashes[:, 0].astype(np.int64)
         q_hashes = hashes[:, 1].astype(np.int64) & hashmask
@@ -771,7 +789,7 @@ class HashTable(object):
         np.maximum(nids, 0, out=nids)
         total = int(nids.sum())
         if total == 0:
-            return np.empty((0, 4), np.int32)
+            return None
         # One element per used slot: its query row and its slot number.
         rows = np.repeat(np.arange(len(nids), dtype=np.int64), nids)
         cols = np.arange(total, dtype=np.int64)
@@ -788,15 +806,21 @@ class HashTable(object):
         # Stored values are never 0 (the id is offset by one); a 0 inside the
         # used part of a bucket was dropped before as well.
         keep &= tabvals != 0
-        rows = (key >> 32)[keep]
-        tabvals = tabvals[keep]
-        hits = np.empty((len(rows), 4), np.int32)
-        # Make external IDs start from 0.
-        hits[:, 0] = (tabvals >> self.maxtimebits) - 1
-        hits[:, 1] = (tabvals & maxtimemask) - q_times[rows]
-        hits[:, 2] = q_hashes[rows]
-        hits[:, 3] = q_times[rows]
-        return hits
+        return (key >> 32)[keep], tabvals[keep], q_times, q_hashes
+
+    def get_id_skews(self, hashes):
+        """ The first two columns of get_hits(), id and delta_time, as two
+            int64 arrays. LOCAL ADDITION (match speed), see match_hashes(). """
+        found = self._find_hits(hashes)
+        if found is None:
+            hits = self.get_hits(hashes)
+            return hits[:, 0].astype(np.int64), hits[:, 1].astype(np.int64)
+        rows, tabvals, q_times, _ = found
+        ids = tabvals >> self.maxtimebits
+        ids -= 1
+        tabvals &= (1 << self.maxtimebits) - 1
+        tabvals -= q_times[rows]
+        return ids, tabvals
 
     def _get_hits_whole_buckets(self, hashes):
         """ get_hits() without the scan-speed change: every bucket is taken
@@ -841,12 +865,15 @@ class HashTable(object):
         if file_object:
             f = file_object
         else:
-            f = gzip.open(name, 'wb')
+            # LOCAL MODIFICATION (merge speed): level 6. Upstream's 9 takes six
+            # times as long and makes these files no smaller.
+            f = gzip.open(name, 'wb', compresslevel=6)
         pickle.dump(self, f, pickle.HIGHEST_PROTOCOL)
         self.dirty = False
-        nhashes = sum(self.counts)
+        nhashes = int(np.sum(self.counts, dtype=np.int64))
         # Report the proportion of dropped hashes (overfull table)
-        dropped = nhashes - sum(np.minimum(self.depth, self.counts))
+        dropped = nhashes - int(np.sum(np.minimum(self.depth, self.counts),
+                                       dtype=np.int64))
         dropped_pct = 100.0 * dropped / max(1, nhashes)
         files = sum(n is not None for n in self.names)
         print(wzs_i18n.t('py_saved_fprints',
@@ -950,6 +977,8 @@ class HashTable(object):
               'targetsr' : float
                 target sampling rate from Matlab file (must be 11025)
         """
+        # LOCAL MODIFICATION (start-up): only needed here, slow to load.
+        import scipy.io
         mht = scipy.io.loadmat(name)
         params = {}
         params['mat_version'] = mht['HT_params'][0][0][-1][0][0]
@@ -977,6 +1006,27 @@ class HashTable(object):
         """ Return the total count of hashes stored in the table """
         return np.sum(self.counts)
 
+    def _merge_fitting(self, ht, idoffset):
+        """ LOCAL MODIFICATION (merge speed), not upstream audfprint: does what
+            the loop in merge() does for every hash whose bin has room for all
+            of <ht>'s, many bins at a time. Returns the hashes that are left,
+            the ones whose bin gets too full.
+            Re-apply this if audfprint is ever updated from upstream. """
+        hashes = np.nonzero(ht.counts)[0]
+        have = np.minimum(self.counts[hashes], self.depth).astype(np.int64)
+        more = np.minimum(ht.counts[hashes], ht.depth).astype(np.int64)
+        fits = (have >= 0) & (more > 0) & (have + more <= self.depth)
+        left = hashes[~fits]
+        hashes, have, more = hashes[fits], have[fits], more[fits]
+        column = np.arange(ht.depth)
+        for first in range(0, len(hashes), 1 << 16):
+            piece = slice(first, first + (1 << 16))
+            row, col = np.nonzero(column < more[piece, None])
+            values = ht.table[hashes[piece][row], col] + idoffset
+            self.table[hashes[piece][row], have[piece][row] + col] = values
+        self.counts[hashes] = have + more
+        return left
+
     def merge(self, ht):
         """ Merge in the results from another hash table """
         # All the items go into our table, offset by our current size
@@ -988,7 +1038,7 @@ class HashTable(object):
         self.hashesperid = np.append(self.hashesperid, ht.hashesperid)
         # Shift all the IDs in the second table down by ncurrent
         idoffset = (1 << self.maxtimebits) * ncurrent
-        for hash_ in np.nonzero(ht.counts)[0]:
+        for hash_ in self._merge_fitting(ht, idoffset):
             allvals = np.r_[self.table[hash_, :self.counts[hash_]],
                             ht.table[hash_, :ht.counts[hash_]] + idoffset]
             # ht.counts[hash_] may be more than the actual number of

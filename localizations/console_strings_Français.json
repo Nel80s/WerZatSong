@@ -309,8 +309,6 @@
     "report_attachment_write_failed": "Impossible d'écrire le rapport complet de \"{file}\" à joindre: {error}",
     "summary_file_write_failed": "Impossible d'ajouter les résultats à \"{file}\": {error}",
     "unsearched_summary": "{count} fichier(s) de la base de données sur {total} n'ont pas pu être recherchés; ils sont listés dans {file}",
-    "worker_exited_unexpectedly": "le worker s'est arrêté de manière inattendue ({how})",
-    "worker_exit_code_how": "code {code}",
     "no_audfprint_results_file": "Aucun fichier de résultats {audfprint} n'a été généré, il n'y a donc rien à analyser.",
     "could_not_parse_results": "Impossible d'analyser le fichier de résultats {audfprint}: {error}",
     "unsearched_gap_note": " ({failed} fichier(s) de la base de données sur {total} n'ont pas pu être recherchés)",
