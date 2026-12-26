@@ -49,8 +49,8 @@ function runTool(command, args){
 // The song with offset seconds of silence before it, cut to the length fpcalc
 // reads, in temp/: lossless WAV, so fpcalc gets the song's own audio. fpcalc
 // never reads the song itself, not even at offset 0: it has its own copy of
-// FFmpeg inside, from 2021, and security fixes only reach the FFmpeg of the
-// computer. Returns the copy, to delete afterwards.
+// FFmpeg inside, and security fixes reach the FFmpeg of the computer first.
+// Returns the copy, to delete afterwards.
 async function extendFile(file, offset){
     const destPath = join(consts.TEMP_FOLDER, `${trimExtension(basename(file))}-${offset}.wav`)
     const ffmpeg = process.env.FFMPEG_COMMAND || 'ffmpeg'
