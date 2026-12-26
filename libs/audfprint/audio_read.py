@@ -259,7 +259,7 @@ class FFmpegAudioFile(object):
                         # Nothing interesting has happened for a while --
                         # FFmpeg is probably hanging.
                         raise ValueError(wzs_i18n.t('py_ffmpeg_output', 'ffmpeg output: {output}',
-                                                    output=''.join(self.stderr_reader.queue.queue)))
+                                                    output=b''.join(self.stderr_reader.queue.queue).decode('utf8', 'replace')))
                     else:
                         start_time = end_time
                         # Keep waiting.
