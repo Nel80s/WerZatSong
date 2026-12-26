@@ -1,4 +1,5 @@
 const { appendFileSync, existsSync } = require('node:fs')
+const consts = require('./consts')
 
 // The date and time on this computer, as "2026-11-25_14-03-51": the name of
 // each run's results folder.
@@ -28,6 +29,18 @@ function maskKey(key){
 
 function sleep(seconds) {
     return new Promise(resolve => setTimeout(resolve, seconds * 1000))
+}
+
+// Text without control characters. A name from a database file or from a
+// search service can hold codes that make a terminal erase lines, change its
+// title or show lines WerZatSong never wrote.
+function printable(text){
+    return String(text ?? '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ')
+}
+
+// What goes before a song in an FFmpeg command: see consts.SONG_FORMATS.
+function songInput(file){
+    return ['-format_whitelist', consts.SONG_FORMATS, '-i', file]
 }
 
 function trimExtension(filename){
@@ -222,4 +235,4 @@ function groupArguments(args = process.argv){
     return { values, dropped, help }
 }
 
-module.exports = { SPACED_VALUES, WERZATSONG_OPTIONS, WERZATSONG_SWITCHES, appendLogLine, generateUnique, groupArguments, knownOption, maskKey, normalizeOptionNames, repairArguments, sleep, splitCommand, trimExtension }
+module.exports = { SPACED_VALUES, WERZATSONG_OPTIONS, WERZATSONG_SWITCHES, appendLogLine, generateUnique, groupArguments, knownOption, maskKey, normalizeOptionNames, printable, repairArguments, sleep, songInput, splitCommand, trimExtension }

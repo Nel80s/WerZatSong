@@ -99,11 +99,12 @@ async function runCheck({ splitCommand }){
     if(!isFolder(database))
         note(t('check_database_label'), t('check_database_missing', { folder: database }))
     else {
-        const count = listPklz(database, { skipMerged: true }).files.length
+        const { files, archives } = listPklz(database, { skipMerged: true })
+        const count = files.length
         if(count > 0)
             good(t('check_database_label'), t('check_database_count', { count, folder: database }))
         else
-            note(t('check_database_label'), t('check_database_empty', { folder: database }))
+            note(t('check_database_label'), t(archives > 0 ? 'check_database_archives' : 'check_database_empty', { folder: database, count: archives }))
     }
 
     // INPUT_FOLDER in .env: a search without --input stops when it is one of

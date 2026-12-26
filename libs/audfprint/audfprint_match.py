@@ -11,16 +11,12 @@ import os
 import time
 import json
 
-import psutil
 import numpy as np
-import scipy.signal
 
-# Don't sweat failure to import graphics support.
-try:
-    import matplotlib.pyplot as plt
-    import librosa.display
-except:
-    pass
+# LOCAL MODIFICATION (start-up): psutil, scipy.signal, matplotlib and librosa
+# are imported by the functions that use them (process_info() and
+# illustrate_match()). No search does, and scipy.signal alone took more than a
+# second to load. Re-apply this if audfprint is ever updated from upstream.
 
 import audfprint_analyze
 import audio_read
@@ -30,6 +26,7 @@ import wzs_i18n
 
 
 def process_info():
+    import psutil
     rss = usrtime = 0
     p = psutil.Process(os.getpid())
     if os.name == 'nt':
@@ -79,6 +76,17 @@ def window_sums(vec, window):
     index = np.arange(len(vec))
     return (csum[np.minimum(len(vec), index + window + 1)]
             - csum[np.maximum(0, index - window)])
+
+
+def _count_sorted(values):
+    """ np.unique(values, return_counts=True) for a one-dimensional array
+        that is not empty; <values> is sorted in place. """
+    values.sort()
+    first = np.empty(len(values), bool)
+    first[0] = True
+    np.not_equal(values[1:], values[:-1], out=first[1:])
+    starts = np.flatnonzero(first)
+    return values[starts], np.diff(np.append(starts, len(values)))
 
 
 def keep_local_maxes(vec):
@@ -139,7 +147,10 @@ class Matcher(object):
         """ Return the indexes for the ids with the best counts.
             hits is a matrix as returned by hash_table.get_hits()
             with rows of consisting of [id dtime hash otime] """
-        allids = hits[:, 0]
+        return self._best_counts(hits[:, 0], ht)
+
+    def _best_counts(self, allids, ht):
+        """ _best_count_ids() from the hits' ids alone. """
         # LOCAL MODIFICATION (scan speed): the ids present are read off the
         # counts instead of np.unique() sorting or hashing every hit a second
         # time. Same two arrays: the ids in
@@ -284,35 +295,52 @@ class Matcher(object):
         if not hits.size:
             # No hits found, return empty results
             return results
-        allids = hits[:, 0].astype(np.int64)
-        alltimes = hits[:, 1].astype(np.int64)
+        return self._count_alignments(hits[:, 0].astype(np.int64),
+                                      hits[:, 1].astype(np.int64),
+                                      ids, rawcounts)
+
+    def _count_alignments(self, allids, alltimes, ids, rawcounts):
+        """ The rows of _approx_match_counts() from each hit's id and skew,
+            two int64 arrays (alltimes is changed). """
+        results = np.zeros((len(ids), 8), np.int32)
+        if not len(allids):
+            return results
         # Make sure every value in alltimes is >=0 for bincount
         mintime = np.amin(alltimes)
         alltimes -= mintime
         span = int(alltimes.max()) + 1
-        # Hits of the ids that are to be checked; no other id is looked at.
         ids_to_check = np.asarray(ids).astype(np.int64)
-        valid = ids_to_check[ids_to_check >= 0]
-        wanted = np.zeros(int(max(allids.max(), valid.max() if len(valid) else 0)) + 1, bool)
-        wanted[valid] = True
-        chosen = wanted[allids] if allids.min() >= 0 else wanted[np.maximum(allids, 0)] & (allids >= 0)
-        idskew = allids[chosen] * span + alltimes[chosen]
-        if len(idskew) == 0:
-            return results[:0, :]
-        # Each distinct (id, skew) pair once, with how many hits fell on it:
-        # what np.unique(..., return_counts=True) returns.
-        idskew.sort()
-        first = np.empty(len(idskew), bool)
-        first[0] = True
-        np.not_equal(idskew[1:], idskew[:-1], out=first[1:])
-        starts = np.flatnonzero(first)
-        idskew_counts = np.diff(np.append(starts, len(idskew)))
-        idskew = idskew[starts]
+        # LOCAL MODIFICATION (match speed): nearly every id is there by
+        # chance, a hit or two at each skew. Sorting all their (id, skew) pairs
+        # to see that was most of the time a query took. So the pairs are
+        # first counted in a small table many pairs share a place in: where a
+        # place holds threshcount hits or fewer, so does each pair in it, and
+        # no id needs those. The pairs that are left, a few in a hundred, are
+        # counted exactly, and only the ids with a bin over the threshold
+        # have all their hits sorted below. The rows are the same.
+        pairs = allids * span
+        pairs += alltimes
+        places = (1 << max(12, min(22, len(pairs).bit_length() - 1))) - 1
+        place = pairs & places
+        crowded = np.bincount(place, minlength=places + 1) > self.threshcount
+        left = pairs[crowded[place]]
         # An id whose fullest (id, skew) bin holds threshcount hits or fewer
         # leaves the loop on its first check without a row: keep_local_maxes()
         # never raises a bin.
-        has_bin_over_threshold = np.zeros(len(wanted), bool)
-        has_bin_over_threshold[idskew[idskew_counts > self.threshcount] // span] = True
+        has_bin_over_threshold = np.zeros(
+            int(max(allids.max(), ids_to_check.max() if len(ids_to_check) else 0, 0)) + 1, bool)
+        if len(left):
+            left, left_counts = _count_sorted(left)
+            has_bin_over_threshold[left[left_counts > self.threshcount] // span] = True
+        # Hits of the ids that get a histogram; no other id is looked at.
+        wanted = np.zeros(len(has_bin_over_threshold), bool)
+        wanted[ids_to_check[ids_to_check >= 0]] = True
+        wanted &= has_bin_over_threshold
+        if not wanted.any():
+            return results[:0, :]
+        # Each distinct (id, skew) pair once, with how many hits fell on it:
+        # what np.unique(..., return_counts=True) returns.
+        idskew, idskew_counts = _count_sorted(pairs[wanted[allids]])
         nresults = 0
         min_time = 0
         max_time = 0
@@ -465,17 +493,25 @@ class Matcher(object):
         """
         # find the implicated id, time pairs from hash table
         # log("nhashes=%d" % np.shape(hashes)[0])
-        hits = ht.get_hits(hashes)
+        if self.exact_count or self.find_time_range or hashesfor is not None:
+            hits = ht.get_hits(hashes)
 
-        bestids, rawcounts = self._best_count_ids(hits, ht)
+            bestids, rawcounts = self._best_count_ids(hits, ht)
 
-        # log("len(rawcounts)=%d max(rawcounts)=%d" %
-        #    (len(rawcounts), max(rawcounts)))
-        if not self.exact_count:
-            results = self._approx_match_counts(hits, bestids, rawcounts)
+            # log("len(rawcounts)=%d max(rawcounts)=%d" %
+            #    (len(rawcounts), max(rawcounts)))
+            if not self.exact_count:
+                results = self._approx_match_counts(hits, bestids, rawcounts)
+            else:
+                results = self._exact_match_counts(hits, bestids, rawcounts,
+                                                   hashesfor)
         else:
-            results = self._exact_match_counts(hits, bestids, rawcounts,
-                                               hashesfor)
+            # LOCAL MODIFICATION (match speed): the default counting reads
+            # nothing but each hit's id and skew, so only those are made.
+            allids, allskews = ht.get_id_skews(hashes)
+            bestids, rawcounts = self._best_counts(allids, ht)
+            results = self._count_alignments(allids, allskews, bestids,
+                                             rawcounts)
         # Sort results by filtered count, descending
         results = results[(-results[:, 1]).argsort(),]
         # Where was our best hit in the unfiltered count ranking?
@@ -569,6 +605,9 @@ class Matcher(object):
     def illustrate_match(self, analyzer, ht, filename):
         """ Show the query fingerprints and the matching ones
             plotted over a spectrogram """
+        import librosa.display
+        import matplotlib.pyplot as plt
+        import scipy.signal
         # Make the spectrogram
         # d, sr = librosa.load(filename, sr=analyzer.target_sr)
         d, sr = audio_read.audio_read(filename, sr=analyzer.target_sr, channels=1)

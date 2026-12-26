@@ -544,6 +544,15 @@ function readCredits(path){
     }
 }
 
+// Reads the credits files before they are asked for, at a moment when there is
+// nothing else to do. What is wrong with one is said when it is needed.
+function readCreditsAhead(){
+    for(const path of [SHIPPED_MAP, SHEET_MAP]){
+        try { readCredits(path) }
+        catch { /* see above */ }
+    }
+}
+
 const readChannels = path => readCredits(path).channels
 const readFolders = path => readCredits(path).folders
 const readRows = path => readCredits(path).rows
@@ -1835,6 +1844,7 @@ module.exports = {
     OVERRIDES,
     parseMap,
     prepareCredits,
+    readCreditsAhead,
     readChannels,
     readCredits,
     readCreditLine,

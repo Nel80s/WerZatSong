@@ -12,6 +12,10 @@
 # a damaged or vandalized sheet would, nothing changes and the run fails.
 # When those changes are right, run this workflow by hand from the Actions
 # tab with "force" ticked.
+#
+# It takes two jobs, so that no npm package ever runs where the repository can
+# be changed: "build" runs them and can only read, and "commit" can write but
+# installs nothing and only takes the credits file from "build".
 name: Update credits
 
 on:
@@ -25,25 +29,30 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: update-credits
   cancel-in-progress: false
 
 jobs:
-  update:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
 
-      - run: npm install --no-audit --no-fund
+      # The versions of package-lock.json, without their install scripts.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Read the sheet
         env:
@@ -58,12 +67,43 @@ jobs:
           fi
           exit $status
 
-      - name: Commit the new credits
+      - name: Compare the credits
+        id: compare
         run: |
           if git diff --quiet -- resources/credits/pklz-credits.tsv; then
             echo "The credits did not change."
-            exit 0
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Pass the new credits on
+        if: steps.compare.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pklz-credits
+          path: resources/credits/pklz-credits.tsv
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      # Outside the repository, so nothing else in it can land there.
+      - uses: actions/download-artifact@v8
+        with:
+          name: pklz-credits
+          path: ${{ runner.temp }}/credits
+
+      - name: Commit the new credits
+        run: |
+          cp "$RUNNER_TEMP/credits/pklz-credits.tsv" resources/credits/pklz-credits.tsv
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add resources/credits/pklz-credits.tsv

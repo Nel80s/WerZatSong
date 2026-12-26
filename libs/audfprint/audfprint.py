@@ -17,9 +17,11 @@ import docopt
 import os
 # For __main__
 import sys
-# For multiprocessing options
-import multiprocessing
-import joblib
+# LOCAL MODIFICATION (start-up): multiprocessing and joblib are imported by the
+# functions that use them (--ncores above 1). WerZatSong runs one core per
+# process, and joblib alone took a quarter of a second to load, in every
+# matcher and for every fingerprint made. Re-apply this if audfprint is ever
+# updated from upstream.
 
 # The actual analyzer class/code
 import audfprint_analyze
@@ -220,6 +222,7 @@ def do_cmd(cmd, analyzer, hash_tab, filename_iter, matcher, outdir, type, report
 
 def multiproc_add(analyzer, hash_tab, filename_iter, report, ncores):
     """Run multiple threads adding new files to hash table"""
+    import multiprocessing
     # run ncores in parallel to add new files to existing HASH_TABLE
     # lists store per-process parameters
     # Pipes to transfer results
@@ -266,6 +269,7 @@ def do_cmd_multiproc(cmd, analyzer, hash_tab, filename_iter, matcher,
                      outdir, type, report, skip_existing=False,
                      strip_prefix=None, ncores=1):
     """ Run the actual command, using multiple processors """
+    import joblib
     if cmd == 'precompute':
         # precompute fingerprints with joblib
         msgslist = joblib.Parallel(n_jobs=ncores)(

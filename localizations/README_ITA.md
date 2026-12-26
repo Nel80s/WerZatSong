@@ -12,9 +12,7 @@
 [![Segnalazioni aperte](https://img.shields.io/github/issues/Nel80s/WerZatSong?style=flat-square&label=segnalazioni%20aperte)](https://github.com/Nel80s/WerZatSong/issues)
 
 ![Piattaforma](https://img.shields.io/badge/piattaforma-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
-![Rust](https://img.shields.io/badge/Rust-necessario-000000?style=flat-square&logo=rust&logoColor=white)
-![Build Tools per C++](https://img.shields.io/badge/build%20tools%20per%20C%2B%2B-necessario-00599C?style=flat-square&logo=cplusplus&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FFmpeg](https://img.shields.io/badge/FFmpeg-necessario-007808?style=flat-square&logo=ffmpeg&logoColor=white)
 ![Risultati su Discord](https://img.shields.io/badge/risultati-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)
@@ -73,6 +71,7 @@ WerZatSong funziona su Windows, macOS e Linux, in inglese, francese, italiano e 
   - [Log delle attività](#log-delle-attività)
   - [Le etichette di Audfprint](#le-etichette-di-audfprint)
   - [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)
+  - [Dopo una corrispondenza](#dopo-una-corrispondenza)
   - [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)
   - [Audfprint su Discord](#audfprint-su-discord)
 - [Crediti dei PKLZ](#crediti-dei-pklz)
@@ -107,11 +106,11 @@ WerZatSong funziona su Windows, macOS e Linux, in inglese, francese, italiano e 
 
 ### La prima volta
 
-1. **Installare** Rust, i Build Tools per C++, Node.js 20 o superiore, Python 3.13 o superiore e FFmpeg ([passaggio 1](#1-installare-i-programmi-che-servono-a-werzatsong)).
+1. **Installare** Node.js 22 o superiore, Python 3.13 o superiore e FFmpeg ([passaggio 1](#1-installare-i-programmi-che-servono-a-werzatsong)).
 2. **Scaricare** WerZatSong, estrarlo, aprire un terminale nella sua cartella e digitare `npm install`, poi `pip install -r requirements.txt` ([passaggio 2](#2-scaricare-e-installare-werzatsong)).
 3. **Ottenere** un webhook di Discord per i risultati, e le chiavi gratuite delle modalità Audiotag e MusicBrainz. Questo passaggio è facoltativo ([passaggio 3](#3-facoltativo-ottenere-un-webhook-di-discord-e-le-chiavi-api)).
-4. **Avviare** WerZatSong una volta con le modalità volute, ad esempio `node werzatsong.js --audfprint --shazam`, e incollare quello che chiede ([passaggio 4](#4-primo-avvio)).
-5. **Scaricare** il database dei PKLZ da wzs.cosine.club nella cartella `database`, per la modalità Audfprint ([passaggio 5](#5-aggiungere-il-database-dei-pklz)).
+4. **Avviare** WerZatSong una volta con le modalità volute, ad esempio `node werzatsong.js --audfprint --shazam`, e incollare quello che chiede, o premere Invio per continuare senza Discord ([passaggio 4](#4-primo-avvio)).
+5. **Scaricare** il database dei PKLZ da wzs.cosine.club ed estrarlo nella cartella `database`, per la modalità Audfprint ([passaggio 5](#5-aggiungere-il-database-dei-pklz)).
 
 ### Ogni ricerca
 
@@ -128,59 +127,50 @@ WerZatSong funziona su Windows, macOS e Linux, in inglese, francese, italiano e 
 
 ### 1. Installare i programmi che servono a WerZatSong
 
-WerZatSong ha bisogno di questi programmi gratuiti. Rust e i Build Tools per C++ vanno installati per primi, perché alcuni pacchetti Python vengono compilati sul computer mentre si installano. Senza questi due, `pip install` del passaggio 2 si ferma con degli errori.
+WerZatSong ha bisogno di questi programmi gratuiti:
 
 | Programma | A cosa serve |
 |---|---|
-| [**Rust**](https://www.rust-lang.org/tools/install) | Compila i pacchetti Python scritti in Rust, tra cui quello di Shazam, mentre si installano |
-| **Build tools per C++** | Compilano i pacchetti Python scritti in C o C++ mentre si installano |
-| [**Node.js**](https://nodejs.org) 20 o superiore (la versione **LTS**) | Fa funzionare WerZatSong |
+| [**Node.js**](https://nodejs.org) 22 o superiore (la versione **LTS**) | Fa funzionare WerZatSong |
 | [**Python**](https://www.python.org/downloads) 3.13 o superiore | Crea i fingerprint e fa funzionare la modalità Shazam |
 | [**FFmpeg**](https://ffmpeg.org/download.html) | Legge e accorcia i file audio |
 
 Il modo più rapido su **Windows** è aprire il **Prompt dei comandi** (premere il tasto Windows, digitare `cmd`, premere Invio) e digitare questi comandi uno alla volta:
 
 ```
-winget install Rustlang.Rustup
-winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 winget install OpenJS.NodeJS.LTS
-winget install Python.Python.3.13
+winget install Python.Python.3.14
 winget install Gyan.FFmpeg
 ```
 
-Il secondo comando installa i Build Tools per C++ con **"Sviluppo di applicazioni desktop con C++"** e richiede un po' di tempo. Riavviare il computer quando tutti e cinque hanno finito.
+Digitare di nuovo gli stessi comandi più avanti aggiorna i programmi, e ogni tanto ne vale la pena: FFmpeg e Python ricevono correzioni di sicurezza, e FFmpeg apre file che arrivano da sconosciuti.
 
-Su **macOS**, il primo comando installa i Build Tools per C++, e il secondo installa il resto con [Homebrew.](https://brew.sh) Il primo apre una finestra che chiede di confermare: il secondo va dato quando ha finito.
+Windows su processori ARM (come i portatili Snapdragon) ha bisogno anche di Rust e dei Build Tools per C++, spiegati più sotto in *Installarli a mano*, perché lì alcuni pacchetti Python non hanno una versione già pronta.
+
+Su **macOS** li installa [Homebrew:](https://brew.sh)
 
 ```
-xcode-select --install
-brew install rust node python@3.13 ffmpeg
+brew install node python@3.14 ffmpeg
 ```
 
 Su **Linux** li installa il gestore di pacchetti della distribuzione:
 
 | Distribuzione | Comando |
 |---|---|
-| Debian, Ubuntu, Mint | `sudo apt install build-essential python3-dev nodejs npm python3 python3-pip python3-venv ffmpeg` |
-| Fedora (FFmpeg arriva da RPM Fusion) | `sudo dnf install gcc gcc-c++ python3-devel nodejs npm python3 python3-pip ffmpeg` |
-| Arch, Manjaro | `sudo pacman -S base-devel nodejs npm python python-pip ffmpeg` |
+| Debian, Ubuntu, Mint | `sudo apt install nodejs npm python3 python3-pip python3-venv ffmpeg` |
+| Fedora (FFmpeg arriva da RPM Fusion) | `sudo dnf install nodejs npm python3 python3-pip ffmpeg` |
+| Arch, Manjaro | `sudo pacman -S nodejs npm python python-pip ffmpeg` |
 
 Su Linux con processori ARM, come un Raspberry Pi, la modalità MusicBrainz ha bisogno anche di `fpcalc` di Chromaprint, perché WerZatSong lo include solo per i processori Intel e AMD a 64 bit. Si installa con `sudo apt install libchromaprint-tools` (Debian, Ubuntu, Mint), `sudo dnf install chromaprint-tools` (Fedora) o `sudo pacman -S chromaprint` (Arch, Manjaro).
 
-Rust si installa da [rust-lang.org](https://www.rust-lang.org/tools/install) su qualsiasi distribuzione, con il comando che si trova lì:
-
-```
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
-
-Le versioni più vecchie delle distribuzioni possono avere ancora un Node.js precedente alla 20 o un Python precedente alla 3.13. Le versioni si controllano più sotto, e *Installarli a mano* spiega come averne di più recenti.
+Le versioni più vecchie delle distribuzioni possono avere ancora un Node.js precedente alla 22 o un Python precedente alla 3.13. Le versioni si controllano più sotto, e *Installarli a mano* spiega come averne di più recenti.
 
 <details>
 <summary><b>Installarli a mano</b></summary>
 
 <br>
 
-**Rust e i Build Tools per C++.** L'installer di Rust è su [rust-lang.org.](https://www.rust-lang.org/tools/install) Su Windows, i Build Tools per C++ sono i [Build Tools per Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 o successivi: spuntare **"Sviluppo di applicazioni desktop con C++"** nell'installer e riavviare il computer. Su macOS li installa `xcode-select --install` nel Terminale, e su Linux il gestore di pacchetti, come nella tabella qui sopra.
+**Rust e i Build Tools per C++.** Servono solo su Windows su processori ARM, o quando `pip install` del passaggio 2 dice che ne manca uno. L'installer di Rust è su [rust-lang.org.](https://www.rust-lang.org/tools/install) Su Windows, i Build Tools per C++ sono i [Build Tools per Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2017 o successivi: spuntare **"Sviluppo di applicazioni desktop con C++"** nell'installer e riavviare il computer. Su macOS li installa `xcode-select --install` nel Terminale, e su Linux il gestore di pacchetti (`build-essential` e `python3-dev` su Debian, Ubuntu e Mint, `gcc gcc-c++ python3-devel` su Fedora, `base-devel` su Arch e Manjaro).
 
 **Windows.** Scaricare ogni programma dai link qui sopra. Nell'installer di Python, spuntare **"Add python.exe to PATH"** nella prima schermata. FFmpeg arriva come file ZIP senza installer: estrarlo in un posto definitivo (ad esempio `C:\ffmpeg`) e aggiungere la sua cartella `bin` al PATH:
 
@@ -190,14 +180,13 @@ Le versioni più vecchie delle distribuzioni possono avere ancora un Node.js pre
 
 **macOS.** I siti di Node.js e di Python hanno degli installer (file `.pkg`) che li aggiungono da soli al PATH. Per FFmpeg, scaricare una build per macOS dal [sito di FFmpeg,](https://ffmpeg.org/download.html) estrarla e spostare il file `ffmpeg` in `/usr/local/bin` (lo fa il comando `sudo mv ffmpeg /usr/local/bin/` nel Terminale). Se la prima volta macOS lo blocca perché viene da uno sviluppatore non identificato, consentirlo in **Impostazioni di Sistema** → **Privacy e sicurezza.**
 
-**Linux.** [nvm](https://github.com/nvm-sh/nvm) installa qualsiasi versione di Node.js senza permessi di amministratore (`nvm install --lts`), e Python 3.13 si trova su [python.org](https://www.python.org/downloads) o, su Ubuntu, nel [PPA deadsnakes.](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) Per FFmpeg, le build statiche linkate dal [sito di FFmpeg](https://ffmpeg.org/download.html) funzionano su qualsiasi distribuzione: estrarne una e spostare il file `ffmpeg` in `/usr/local/bin`.
+**Linux.** [nvm](https://github.com/nvm-sh/nvm) installa qualsiasi versione di Node.js senza permessi di amministratore (`nvm install --lts`), e Python 3.14 si trova su [python.org](https://www.python.org/downloads) o, su Ubuntu, nel [PPA deadsnakes.](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) Per FFmpeg, le build statiche linkate dal [sito di FFmpeg](https://ffmpeg.org/download.html) funzionano su qualsiasi distribuzione: estrarne una e spostare il file `ffmpeg` in `/usr/local/bin`.
 
 </details>
 
 Poi aprire una **nuova** finestra del terminale e digitare questi comandi uno alla volta. Ognuno dovrebbe mostrare un numero di versione:
 
 ```
-rustc --version
 node -v
 npm -v
 python --version
@@ -229,11 +218,11 @@ Se uno di loro risponde *"non è riconosciuto come comando interno o esterno"* (
 
 Di solito è uno di questi casi:
 
-**Un errore che menziona Rust.** Manca Rust del [passaggio 1](#1-installare-i-programmi-che-servono-a-werzatsong), oppure la finestra del terminale è stata aperta prima di installarlo. Installarlo come indicato lì, controllarlo con `rustc --version` in una nuova finestra del terminale e digitare di nuovo i comandi `pip install`.
+**Un errore che menziona Rust.** Un pacchetto Python non ha una versione già pronta per questo computer e va compilato, e per farlo serve Rust. La causa può essere anche un pip vecchio: prima digitare `python -m pip install --upgrade pip` e riprovare. Se l'errore resta, installare Rust come indicato in *Installarli a mano* nel [passaggio 1](#1-installare-i-programmi-che-servono-a-werzatsong), controllarlo con `rustc --version` in una nuova finestra del terminale e digitare di nuovo i comandi `pip install`.
 
 ![L'errore quando manca Rust](../images/rust-error.png)
 
-**Un errore che menziona un compilatore C o C++, di Microsoft Visual C++ o dei Build Tools.** Mancano i Build Tools per C++ del [passaggio 1](#1-installare-i-programmi-che-servono-a-werzatsong). Installarli come indicato lì, riavviare il computer su Windows e digitare di nuovo i comandi `pip install`.
+**Un errore che menziona un compilatore C o C++, di Microsoft Visual C++ o dei Build Tools.** Anche qui un pacchetto Python va compilato, e per farlo servono i Build Tools per C++. Installarli come indicato in *Installarli a mano* nel [passaggio 1](#1-installare-i-programmi-che-servono-a-werzatsong), riavviare il computer su Windows e digitare di nuovo i comandi `pip install`.
 
 ![L'errore quando mancano i Build Tools per C++](../images/shazam-error.png)
 
@@ -275,9 +264,9 @@ La prima ricerca prepara WerZatSong. Digitare **uno** di questi comandi, a secon
 | Tutte e due | `node werzatsong.js --audfprint --audiotag --musicbrainz --shazam` | il link del webhook, la chiave di Audiotag e la chiave di AcoustID |
 | Solo la chiave di Audiotag | `node werzatsong.js --audfprint --audiotag --shazam` | il link del webhook e la chiave di Audiotag |
 | Solo la chiave di AcoustID | `node werzatsong.js --audfprint --musicbrainz --shazam` | il link del webhook e la chiave di AcoustID |
-| Nessuna | `node werzatsong.js --audfprint --shazam` | il link del webhook |
+| Nessuna | `node werzatsong.js --audfprint --shazam --no-discord` | niente |
 
-**Per usare WerZatSong anche senza il webhook di Discord, aggiungere `--no-discord` al comando scelto: il link del webhook non viene chiesto, e i risultati vengono salvati solo nella cartella `logs`.**
+**Per usare WerZatSong senza il webhook di Discord, premere Invio quando lo chiede: i risultati di quella ricerca vengono salvati solo nella cartella `logs`. Con `--no-discord` nel comando, o `NO_DISCORD=true` nel [file delle impostazioni,](#il-file-delle-impostazioni-env) non viene chiesto affatto.**
 
 WerZatSong crea le cartelle di cui ha bisogno (`input`, `database`, `logs` e alcune cartelle di lavoro) e il suo [file delle impostazioni,](#il-file-delle-impostazioni-env) poi chiede quello che serve al comando. Per incollare, premere **Ctrl+V** o il tasto destro nel Prompt dei comandi, **Cmd+V** nel Terminale di macOS e **Ctrl+Maiusc+V** nella maggior parte dei terminali Linux.
 
@@ -293,7 +282,11 @@ Poi WerZatSong si ferma, perché non c'è ancora niente da cercare: le cartelle 
 
 ### 5. Aggiungere il database dei PKLZ
 
-Serve solo per la modalità Audfprint. Scaricare le cartelle del database da [wzs.cosine.club](https://wzs.cosine.club) e metterle, così come sono, nella cartella `database` (i file al loro interno finiscono in `.pklz`).
+Serve solo per la modalità Audfprint: `node werzatsong.js --shazam --no-discord` cerca già con il solo Shazam, senza database.
+
+1. Scaricare file o cartelle del database da [wzs.cosine.club.](https://wzs.cosine.club) Per iniziare va bene `watzatsong.zip` (1,4 GB), con le registrazioni pubblicate su WatZatSong per scoprire cosa sono.
+2. **Estrarre i file ZIP:** su Windows, fare clic destro su uno e scegliere **Estrai tutto.** WerZatSong legge solo i file `.pklz` al loro interno, non lo ZIP stesso.
+3. Mettere le cartelle estratte nella cartella `database`. Le cartelle al loro interno possono restare così come sono.
 
 Il database completo occupa centinaia di gigabyte, e ogni ricerca con Audfprint lo legge per intero, quindi è molto più veloce su un SSD che su un disco esterno o più vecchio. Non serve scaricarlo tutto in una volta: per molte ricerche, pochi file PKLZ delle fonti giuste (lo stesso genere, gli stessi anni) funzionano altrettanto bene. Il nome di un file PKLZ di solito dice cosa contiene, e `--folder` cerca in una sola cartella del database.
 
@@ -308,6 +301,8 @@ Per tenere il database da un'altra parte, come un altro disco, scrivere quella c
 ## Cercare le canzoni
 
 1. **Mettere le canzoni nella cartella `input`:** fino a **30 file audio** per ricerca, in MP3, FLAC, WAV, M4A, AAC, OGG, Opus, WMA o AIFF. I file sotto i 5 secondi potrebbero non essere cercati bene, e i nomi semplici, senza simboli rari, funzionano meglio.
+
+   WerZatSong cerca file audio, non link: una canzone che si trova su YouTube o su un altro sito va prima salvata come file audio.
 
    Vengono cercate anche le canzoni nelle cartelle dentro `input`, a qualsiasi profondità, tranne i file e le cartelle il cui nome inizia con un punto e le cartelle chiamate `searched`, dove `--move-searched` mette i file cercati.
 
@@ -389,7 +384,7 @@ Per tradurre WerZatSong in un'altra lingua, o per migliorare una traduzione, ved
 
 A ogni avvio, WerZatSong chiede quello che gli manca:
 
-- il webhook di Discord, quando il `.env` non ne ha uno e il comando non ha `--webhook-link`;
+- il webhook di Discord, quando il `.env` non ne ha uno e il comando non ha `--webhook-link` (Invio continua senza Discord fino al prossimo avvio);
 - una chiave API, quando la sua modalità è nel comando, il `.env` non ne ha una e il comando non ha `--audiotag-key` o `--musicbrainz-key`.
 
 Due opzioni cambiano questo comportamento:
@@ -496,6 +491,8 @@ Le chiavi che non funzionano, o che Audiotag non accetta, vengono gestite come d
 
 Shazam può rispondere a una singola parte di una canzone con una corrispondenza sicura per la canzone sbagliata. Quindi WerZatSong gli invia parti di 12 secondi sparse lungo la canzone, dal centro verso i lati, e una canzone conta come trovata quando due parti danno la stessa canzone in punti che corrispondono. In una canzone di meno di 24 secondi due parti non stanno una accanto all'altra, quindi lì basta una parte. La ricerca di una canzone si ferma appena conta come trovata. Una canzone di 24 secondi o più trovata da una sola parte va nel file dei risultati, ma non viene pubblicata.
 
+Accanto alla canzone, WerZatSong mostra un video di YouTube quando Shazam ne ha uno, per confrontare i due a orecchio. Il video viene cercato in base ai nomi della canzone e dell'artista, quindi può essere un'altra versione o, con un titolo comune come "Untitled", tutta un'altra canzone. Non dice se la corrispondenza è giusta.
+
 **Quante parti vengono inviate**
 
 | Cosa fa | Predefinito | Impostazione nel `.env` |
@@ -545,7 +542,7 @@ Ogni ricerca ha anche una sua cartella dentro `logs`, chiamata con la data e l'o
 |---|---|
 | `<nome del file>.musicbrainz.txt` | Una riga per corrispondenza, con il punteggio e il link alla traccia su AcoustID |
 | `<nome del file>.audiotag.txt` | La corrispondenza così come la manda Audiotag |
-| `<nome del file>.shazam.txt` | La canzone trovata da Shazam |
+| `<nome del file>.shazam.txt` | La canzone trovata da Shazam, con il suo link di Shazam e, quando c'è, un video di YouTube |
 | `<nome del file>.audfprint.txt` | Tutti i candidati, prima quelli con più hash allineati (vedere [Come si legge una voce di Audfprint](#come-si-legge-una-voce-di-audfprint)) |
 | `!summary_<data e ora>.txt` | Le corrispondenze di ogni modalità e una legenda delle colonne di Audfprint (vedere [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)) |
 | `!summary_high_matches_<data e ora>.txt` | Tutte le corrispondenze di Audfprint, in una tabella |
@@ -636,7 +633,7 @@ La prima riga descrive la corrispondenza:
 | Campo | Significato |
 |---|---|
 | **ETICHETTA** | Quanto è probabile la corrispondenza (vedere la tabella qui sopra). |
-| **allineati** | Gli hash corrispondenti che si allineano nel tempo. È la prova principale: più di 5 o 6 di solito indicano una corrispondenza vera. |
+| **allineati** | Gli hash corrispondenti che si allineano nel tempo. È la prova principale, ma anche canzoni senza legame ne allineano alcuni per caso, e tanti più quanto più alto è **grezzi**, quindi fa fede l'etichetta. |
 | **grezzi** | Tutti gli hash che il file cercato e la corrispondenza hanno in comune, allineati o no. |
 | **cons%** | Allineati diviso grezzi. I file non collegati arrivano a una quota alta solo quando i grezzi sono pochi, e le etichette ne tengono conto. |
 | **hits** | Quante volte i due file sono risultati allineati. |
@@ -653,6 +650,16 @@ La seconda riga è la canzone trovata, con il percorso che aveva quando è stato
 ```
 
 L'impaginazione vale per i file delle canzoni, per `!summary` e per i messaggi su Discord. Con l'impaginazione compatta i file delle canzoni non hanno la legenda, e quella di `!summary` spiega la riga.
+
+### Dopo una corrispondenza
+
+Audfprint mostra il nome che il file trovato aveva quando è stato fatto il PKLZ. Spesso contiene l'artista e il titolo, ma alcune fonti danno ai file un numero come nome:
+
+| Nome | Cos'è | Dove guardare |
+|---|---|---|
+| `WZS708014-solved.mp3` | Un post su [WatZatSong,](https://www.watzatsong.com) dove si chiede che canzone è una registrazione. `708014` è il numero del post, e `-solved` vuol dire che ha ricevuto una risposta | `https://www.watzatsong.com/en/name-that-tune/708014.html`, con il numero della corrispondenza al posto di `708014` |
+
+Una corrispondenza dice che la registrazione è la stessa, non che il nome è quello giusto. Le canzoni lostwave vengono spesso caricate con un soprannome, e Shazam allora risponde con quel soprannome: conviene controllare il nome prima di considerare risolta una canzone.
 
 ### I file di tutta la ricerca
 
@@ -885,7 +892,7 @@ I resoconti vanno in una nuova cartella dentro `logs`, nell'impaginazione di `--
 
 - **isal:** installato insieme agli altri pacchetti Python (`pip install -r requirements.txt`), rende il caricamento dei file del database circa tre volte più veloce.
 - **`--no-song-limit`:** Audfprint legge ogni file del database una volta per ricerca, quindi con il solo Audfprint una ricerca di tutte le canzoni richiede meno tempo di diverse ricerche da 30.
-- **Insieme alle modalità online:** quando `--audfprint` è nel comando insieme a `--musicbrainz`, `--audiotag` o `--shazam`, queste cercano mentre Audfprint legge il database, quindi tutta la ricerca dura più o meno quanto la più lenta delle due. Per ogni canzone, le modalità online lavorano una dopo l'altra: prima MusicBrainz, poi Audiotag, poi Shazam.
+- **Insieme alle modalità online:** quando `--audfprint` è nel comando insieme a `--musicbrainz`, `--audiotag` o `--shazam`, cercano tutte contemporaneamente, quindi tutta la ricerca dura più o meno quanto la più lenta di loro.
 - **`--webhook-style summary`:** un solo messaggio su Discord prende il posto di un messaggio per canzone, e WerZatSong aspetta 2 secondi prima di ogni messaggio. È lo stile predefinito in una ricerca di più di 30 file.
 - **`--folder`** e **`--shifts 2`** rendono Audfprint più veloce (vedere [Tutte le opzioni](#tutte-le-opzioni)), e il [file delle impostazioni](#il-file-delle-impostazioni-env) ha le altre impostazioni che ne cambiano la velocità.
 
@@ -925,7 +932,7 @@ La maggior parte delle impostazioni è un'opzione impostata per ogni ricerca, co
 | `SUMMARY_ORDER` | *Facoltativa:* l'ordine delle corrispondenze di Audfprint in `!summary`, `song` o `strongest`, e `song` se vuota (vedere [I file di tutta la ricerca](#i-file-di-tutta-la-ricerca)). |
 | `LADDER` | *Facoltativa:* le scale che danno le etichette di Audfprint, scritte come con `--ladder`, e `all` se vuota (vedere [Le etichette di Audfprint](#le-etichette-di-audfprint)). |
 | `WEBHOOK_STYLE` | *Facoltativa:* come i risultati di Audfprint arrivano su Discord, `songs` o `summary`. Se vuota, `songs` fino a 30 file e `summary` oltre (vedere [Audfprint su Discord](#audfprint-su-discord)). |
-| `SEQUENTIAL_MODES=on` | *Facoltativa:* fa partire prima le modalità online e poi Audfprint, invece che contemporaneamente. |
+| `SEQUENTIAL_MODES=on` | *Facoltativa:* fa partire prima le modalità online, una dopo l'altra, e poi Audfprint, invece che tutto contemporaneamente. |
 | `FAST_INFLATE=off` | *Facoltativa:* non usa isal anche quando è installato. |
 | `VERIFY_CHECKSUMS=always` | *Facoltativa:* controlla che ogni file del database non sia danneggiato a ogni ricerca. Senza (e senza isal), ogni file viene controllato la prima volta che viene letto e poi circa una volta al mese, finché non cambia. Con isal, ogni file viene controllato comunque ogni volta. |
 | `DISK_PRIORITY=normal` | *Facoltativa, solo Windows:* legge il database con priorità normale anche quando WerZatSong eredita una priorità del disco bassa dal programma che l'ha avviato, cosa che rallenta molto una ricerca. |
@@ -944,7 +951,7 @@ Come arrivano i nuovi file dipende da come è stata scaricata la cartella:
 - **Una cartella scaricata come ZIP** riceve i file della versione più recente da GitHub. Vengono scritti solo i file nuovi o diversi, e il resto della cartella resta com'è. L'aggiornamento non scrive mai in `.env`, `database`, `logs`, `cache`, `input` o `credits-overrides.tsv`, e un `DATABASE_FOLDER` impostato in `utils/consts.js` viene mantenuto. Se l'aggiornamento si ferma a metà, avviarlo di nuovo lo completa.
 - **Una cartella clonata con Git** viene aggiornata con Git (`git fetch`, poi `git merge --ff-only`), dal ramo che segue. Se l'aggiornamento cambia un file modificato nella cartella, Git si ferma prima di cambiare qualcosa e indica il file.
 
-Conta solo una versione più recente di quella nella cartella. Quando l'aggiornamento cambia `package.json` o `requirements.txt`, `npm install` o `pip install -r requirements.txt` parte da solo. Ogni aggiornamento porta anche i [crediti](#aggiornare-i-crediti) più recenti.
+Conta solo una versione più recente di quella nella cartella. Quando l'aggiornamento cambia `package.json`, `package-lock.json` o `requirements.txt`, `npm install` o `pip install -r requirements.txt` parte da solo. Ogni aggiornamento porta anche i [crediti](#aggiornare-i-crediti) più recenti.
 
 ![--update che non trova una versione più recente](../images/update.jpg)
 
@@ -1094,7 +1101,7 @@ Controllare la riga del file PKLZ sul [foglio Lostwave Fingerprints](https://doc
 
 <br>
 
-Il Python di python.org non riesce a controllare le connessioni sicure finché **Install Certificates.command** non è stato avviato una volta: fare doppio clic su di esso nella cartella di Python in **Applicazioni** (per esempio **Python 3.13**), poi cercare di nuovo. Il Python di Homebrew non ne ha bisogno.
+Il Python di python.org non riesce a controllare le connessioni sicure finché **Install Certificates.command** non è stato avviato una volta: fare doppio clic su di esso nella cartella di Python in **Applicazioni** (per esempio **Python 3.14**), poi cercare di nuovo. Il Python di Homebrew non ne ha bisogno.
 
 </details>
 

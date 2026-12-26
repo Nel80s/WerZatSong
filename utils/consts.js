@@ -79,6 +79,12 @@ const consts = {
     SHAZAM_SENT_FILE: join(ROOT_PATH, 'cache', 'shazam-sent.json')
 }
 
+// The formats FFmpeg may read a song as. FFmpeg goes by what a file holds, not
+// by its name, and a playlist named "song.mp3" would make it open the files
+// the playlist names, on other computers too. libs/audfprint/audio_read.py
+// has the same list.
+consts.SONG_FORMATS = 'aac,ac3,aiff,amr,ape,asf,au,avi,caf,dsf,dts,dtshd,eac3,flac,flv,loas,matroska,mov,mp3,mpc,mpc8,mpeg,mpegts,ogg,tta,w64,wav,wv'
+
 // fpcalc makes the fingerprints MusicBrainz mode searches with. WerZatSong
 // comes with it for Windows, macOS (Intel and Apple silicon) and Linux on
 // 64-bit Intel and AMD processors; anywhere else, Linux on ARM such as a

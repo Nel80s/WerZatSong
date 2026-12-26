@@ -163,6 +163,7 @@ const isAppleDouble = name => String(name).startsWith('._')
 function listPklz(folder, { skipMerged = false } = {}){
     const files = []
     const unreadable = []
+    let archives = 0
     const seen = new Set()
     const walk = dir => {
         let real
@@ -187,6 +188,8 @@ function listPklz(folder, { skipMerged = false } = {}){
                 walk(full)
             else if(kind === 'file' && /\.pklz$/i.test(entry.name) && !isAppleDouble(entry.name))
                 files.push(full)
+            else if(kind === 'file' && /\.(?:zip|7z|rar)$/i.test(entry.name) && !isAppleDouble(entry.name))
+                archives++
         }
     }
     walk(folder)
@@ -195,7 +198,7 @@ function listPklz(folder, { skipMerged = false } = {}){
     const key = file => relative(folder, file).split(sep).join('/')
     const keys = new Map(files.map(file => [file, key(file)]))
     const order = (a, b) => keys.get(a) < keys.get(b) ? -1 : keys.get(a) > keys.get(b) ? 1 : 0
-    return { files: files.sort(order), unreadable }
+    return { files: files.sort(order), unreadable, archives }
 }
 
 // How a folder of the database is shown: its path inside it, with / on

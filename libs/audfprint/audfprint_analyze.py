@@ -12,8 +12,6 @@ from __future__ import division, print_function
 import os
 import numpy as np
 
-import scipy.signal
-
 # For reading/writing hashes to file
 import struct
 
@@ -198,60 +196,82 @@ class Analyzer(object):
                                                        + npoints - pos])
         return vec
 
-    def _decaying_threshold_fwd_prune(self, sgram, a_dec):
+    # LOCAL MODIFICATION (fingerprint speed), not upstream audfprint.
+    #
+    # The two passes below pick the same peaks as upstream's, from the same
+    # arithmetic in the same order, in about a sixth of the time. The
+    # spectrogram comes with one row per frame, so a frame lies together in
+    # memory. The local maxima of every frame are found in one go instead of
+    # one frame at a time, and the peaks are kept as a list of bins for each
+    # frame instead of as a matrix that is searched again for every frame.
+    # Re-apply this if audfprint is ever updated from upstream.
+    def _decaying_threshold_fwd_prune(self, frames, a_dec):
         """ forward pass of findpeaks
             initial threshold envelope based on peaks in first 10 frames
+            frames: the spectrogram, one row per frame. Returns the bins of
+            each frame's peaks, a list per frame.
         """
-        (srows, scols) = np.shape(sgram)
+        scols, npts = np.shape(frames)
         sthresh = self.spreadpeaksinvector(
-            np.max(sgram[:, :np.minimum(10, scols)], axis=1), self.f_sd
+            np.max(frames[:np.minimum(10, scols)], axis=0), self.f_sd
         )
-        # Store sthresh at each column, for debug
-        # thr = np.zeros((srows, scols))
-        peaks = np.zeros((srows, scols))
-        # optimization of mask update
-        __sp_pts = len(sthresh)
-        __sp_v = self.__sp_vals
-
-        for col in range(scols):
-            s_col = sgram[:, col]
+        # Which points are local maxima of their frame, as locmax() says.
+        rising = np.zeros((scols, npts + 1), dtype=bool)
+        rising[:, 0] = True
+        np.greater_equal(frames[:, 1:], frames[:, :-1], out=rising[:, 1:-1])
+        maxima = rising[:, :-1] & ~rising[:, 1:]
+        bumps = self.__sp_vals
+        above = np.empty(npts, dtype=bool)
+        bump = np.empty(npts)
+        peaks = []
+        for frame, frame_maxima in zip(frames, maxima):
             # Find local magnitude peaks that are above threshold
-            sdmaxposs = np.nonzero(locmax(s_col) * (s_col > sthresh))[0]
-            # Work down list of peaks in order of their absolute value
-            # above threshold
-            valspeaks = sorted(zip(s_col[sdmaxposs], sdmaxposs), reverse=True)
-            for val, peakpos in valspeaks[:self.maxpksperframe]:
-                # What we actually want
-                # sthresh = spreadpeaks([(peakpos, s_col[peakpos])],
-                #                      base=sthresh, width=f_sd)
-                # Optimization - inline the core function within spreadpeaks
-                sthresh = np.maximum(sthresh,
-                                     val * __sp_v[(__sp_pts - peakpos):
-                                                  (2 * __sp_pts - peakpos)])
-                peaks[peakpos, col] = 1
+            np.greater(frame, sthresh, out=above)
+            np.logical_and(above, frame_maxima, out=above)
+            found = above.nonzero()[0]
+            if len(found):
+                # Work down list of peaks in order of their absolute value
+                # above threshold
+                valspeaks = sorted(zip(frame[found].tolist(), found.tolist()),
+                                   reverse=True)[:self.maxpksperframe]
+                for val, peakpos in valspeaks:
+                    np.multiply(bumps[npts - peakpos:2 * npts - peakpos], val,
+                                out=bump)
+                    np.maximum(sthresh, bump, out=sthresh)
+                peaks.append([peakpos for _, peakpos in valspeaks])
+            else:
+                peaks.append([])
             sthresh *= a_dec
         return peaks
 
-    def _decaying_threshold_bwd_prune_peaks(self, sgram, peaks, a_dec):
-        """ backwards pass of findpeaks """
-        scols = np.shape(sgram)[1]
+    def _decaying_threshold_bwd_prune_peaks(self, frames, peaks, a_dec):
+        """ backwards pass of findpeaks: takes the pruned peaks out of the
+            lists in <peaks> """
+        scols, npts = np.shape(frames)
         # Backwards filter to prune peaks
-        sthresh = self.spreadpeaksinvector(sgram[:, -1], self.f_sd)
-        for col in range(scols, 0, -1):
-            pkposs = np.nonzero(peaks[:, col - 1])[0]
-            peakvals = sgram[pkposs, col - 1]
-            for val, peakpos in sorted(zip(peakvals, pkposs), reverse=True):
-                if val >= sthresh[peakpos]:
-                    # Setup the threshold
-                    sthresh = self.spreadpeaks([(peakpos, val)], base=sthresh,
-                                               width=self.f_sd)
-                    # Delete any following peak (threshold should, but be sure)
-                    if col < scols:
-                        peaks[peakpos, col] = 0
-                else:
-                    # delete the peak
-                    peaks[peakpos, col - 1] = 0
-            sthresh = a_dec * sthresh
+        sthresh = self.spreadpeaksinvector(frames[-1], self.f_sd)
+        bumps = self.__sp_vals
+        bump = np.empty(npts)
+        following = []
+        for col in range(scols - 1, -1, -1):
+            kept = []
+            if peaks[col]:
+                frame = frames[col]
+                for val, peakpos in sorted(zip(frame[peaks[col]].tolist(),
+                                               peaks[col]), reverse=True):
+                    if val >= sthresh[peakpos]:
+                        # Setup the threshold
+                        np.multiply(bumps[npts - peakpos:2 * npts - peakpos],
+                                    val, out=bump)
+                        np.maximum(sthresh, bump, out=sthresh)
+                        kept.append(peakpos)
+                        # Delete any following peak (threshold should, but be
+                        # sure)
+                        if peakpos in following:
+                            following.remove(peakpos)
+                peaks[col] = kept
+            following = kept
+            sthresh *= a_dec
         return peaks
 
     def find_peaks(self, d, sr):
@@ -292,21 +312,27 @@ class Analyzer(object):
             print(wzs_i18n.t('py_signal_zero', 'find_peaks: Warning: input signal is identically zero.'))
         # High-pass filter onset emphasis
         # [:-1,] discards top bin (nyquist) of sgram so bins fit in 8 bits
-        sgram = np.array([scipy.signal.lfilter([1, -1],
-                                               [1, -HPF_POLE ** (1 / OVERSAMP)], s_row)
-                          for s_row in sgram])[:-1, ]
+        # LOCAL MODIFICATION (fingerprint speed): what
+        # scipy.signal.lfilter([1, -1], [1, -pole], row) gives for every bin,
+        # worked out frame by frame for all bins at once with the arithmetic
+        # lfilter uses, so the values are the same. scipy.signal took more
+        # than a second to load, longer than all the rest of a fingerprint.
+        pole = HPF_POLE ** (1 / OVERSAMP)
+        frames = np.empty((sgram.shape[1], sgram.shape[0] - 1))
+        held = np.zeros(frames.shape[1])
+        for frame, column in zip(frames, sgram[:-1].T):
+            np.add(held, column, out=frame)
+            np.multiply(frame, pole, out=held)
+            np.subtract(held, column, out=held)
         # Prune to keep only local maxima in spectrum that appear above an online,
         # decaying threshold
-        peaks = self._decaying_threshold_fwd_prune(sgram, a_dec)
+        peaks = self._decaying_threshold_fwd_prune(frames, a_dec)
         # Further prune these peaks working backwards in time, to remove small peaks
         # that are closely followed by a large peak
-        peaks = self._decaying_threshold_bwd_prune_peaks(sgram, peaks, a_dec)
+        peaks = self._decaying_threshold_bwd_prune_peaks(frames, peaks, a_dec)
         # build a list of peaks we ended up with
-        scols = np.shape(sgram)[1]
-        pklist = []
-        for col in range(scols):
-            for bin_ in np.nonzero(peaks[:, col])[0]:
-                pklist.append((col, bin_))
+        pklist = [(col, bin_) for col, bins in enumerate(peaks)
+                  for bin_ in sorted(bins)]
         return pklist
 
     def peaks2landmarks(self, pklist):
@@ -473,8 +499,9 @@ def hashes_save(hashfilename, hashes):
     """ Write out a list of (time, hash) pairs as 32 bit ints """
     with open(hashfilename, 'wb') as f:
         f.write(HASH_MAGIC)
-        for time_, hash_ in hashes:
-            f.write(struct.pack(HASH_FMT, time_, hash_))
+        # LOCAL MODIFICATION (fingerprint speed): HASH_FMT for all the pairs
+        # at once.
+        f.write(np.asarray(hashes, dtype='<i4').tobytes())
 
 
 def hashes_load(hashfilename):

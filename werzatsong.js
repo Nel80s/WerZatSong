@@ -70,11 +70,13 @@
  *  The other modes (musicbrainz, audiotag, shazam) search while the audfprint
  *  matching stage runs. They wait on web services (a musicbrainz search makes
  *  many paced AcoustID lookups per file), the matching stage
- *  on the disk and the processors, so neither slows the other down: a run
- *  takes about as long as the longer of the two. The other modes post as they
- *  go, and the audfprint reports wait until they have finished. See
- *  searchOtherModes and runMatchingStage. SEQUENTIAL_MODES=on in .env runs
- *  the other modes first and audfprint after them.
+ *  on the disk and the processors, so neither slows the other down. They do
+ *  not wait for each other either: each goes through the songs at the pace its
+ *  service allows. So a run takes about as long as the longest of them. The
+ *  other modes post as they go, one message at a time, and the audfprint
+ *  reports wait until they have finished. See searchOtherModes and
+ *  runMatchingStage. SEQUENTIAL_MODES=on in .env runs the other modes first,
+ *  one after the other for each song, and audfprint after them.
  *
  * LANGUAGES, DISCORD AND CREDITS
  *  - --language English / Français / Italiano / Português: every text this
@@ -102,6 +104,7 @@ const { execFile, spawn, spawnSync } = require('node:child_process')
 const crypto = require('node:crypto')
 const { appendFileSync, closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, truncateSync, unlinkSync, writeFileSync, writeSync } = require('node:fs')
 const { availableParallelism, cpus, freemem } = require('node:os')
+const processorAtStart = processorTimes()  // for busyThreads(), before the rest of WerZatSong loads
 const { basename, dirname, extname, join, parse, resolve } = require('node:path')
 const readline = require('node:readline')
 const { promisify } = require('node:util')
@@ -119,17 +122,17 @@ const typedWords = groupArguments(process.argv)
 const { languageMissing, supportedLanguageCodes, supportedLanguageNames, t, unsupportedLanguage, yargsLocale } = require('./utils/i18n')
 const { AUDIOTAG_DURATION, getAudiotagStat, searchWithAudiotag } = require('./scripts/audiotag')
 const consts = require('./utils/consts')
-const { CREDITS_SHEET, CREDIT_SEPARATOR_COMPACT, UPDATE_LAUNCHER, creditDetails, creditLineExample, formatCreditLine, mergeSourcesFile, prepareCredits, writeMergeSources } = require('./utils/credits')
+const { CREDITS_SHEET, CREDIT_SEPARATOR_COMPACT, UPDATE_LAUNCHER, creditDetails, creditLineExample, formatCreditLine, mergeSourcesFile, prepareCredits, readCreditsAhead, writeMergeSources } = require('./utils/credits')
 const { runCheck } = require('./utils/check')
 const { findSearchFolder, isFolder, isMerged, listPklz, partsInside, shownFolder } = require('./utils/database')
 const { escapeMarkdown, inlineCode } = require('./utils/discord')
-const { appendLogLine, generateUnique, maskKey, sleep, splitCommand, trimExtension } = require('./utils/helpers')
+const { appendLogLine, generateUnique, maskKey, printable, sleep, songInput, splitCommand, trimExtension } = require('./utils/helpers')
 const { databaseFolders, folderFromArgument, isInside, makeFolder, moveSearched, moveTarget, readInputFolder, removeEmptyFolders } = require('./utils/input')
 const { readLines } = require('./utils/lines')
 const { editDistance, moveModes, moveWords, readyToMove, typedMoveWords } = require('./utils/moving')
 const runLock = require('./utils/lock')
 const { empty, exit, info, success, warning } = require('./utils/messages')
-const { checkToolchain, describeToolchain, fingerprintRecipe, shazamioVersion } = require('./utils/toolchain')
+const { checkToolchain, describeToolchain, fingerprintRecipe, shazamioStatus } = require('./utils/toolchain')
 const { DEFAULT_EXTENSION, MAX_DURATION_ALLOWED, MAX_EXTENSION_ALLOWED, MIN_DURATION_ALLOWED, MIN_EXTENSION_ALLOWED, NO_DISCORD_VALUES, RUN_OPTIONS, WEBHOOK_NAME_MAX, WEBHOOK_OPTIONS, acoustidKeys, audiotagKeys, keyOptionChoice, noDiscordChoice, notAcoustidKeys, notAudiotagKeys, pictureInUse, planSetup, splitKeys, validateAudiotag, validateDuration, validateExtension, validateMusicbrainz, validateWebhook, webhookIdentity, webhookLinkChoice, webhookSetting } = require('./utils/validators')
 const postWebhook = require('./utils/webhook')
 const { neutraliseMentions, setIdentity } = postWebhook
@@ -256,12 +259,13 @@ const DEFAULT_MERGE_MAX_DROPPED = 3        // % of hashes a merged shard may los
 const MAX_FILES_PER_SEARCH = 30            // amount, except in a search of .afpt and .afpk files alone, or with Audfprint alone and the limit lifted (see loadSamples)
 const MAX_PREP_CONCURRENCY = 16            // upper bound for parallel ffmpeg/precompute workers
 const MUSICBRAINZ_MIN_SCORE = 60           // percentage
-const PROGRAM_VERSION = 'v3.5.1'
+const PROGRAM_VERSION = 'v3.6.0'
 const RESULTS_FOLDER = join(consts.LOGS_FOLDER, generateUnique())
 const WEBHOOK_SLEEP = 2                    // seconds between Discord posts (coarse rate limiting)
 const DEFAULT_SHARD_TIMEOUT = 15           // minutes one database file may take before its matcher is stopped (see shardTimeoutSeconds)
 const THREADS_LEFT_FREE = 2                // the fewest processor threads a search without --threads or THREADS leaves to the other programs (see defaultThreads)
-const BUSY_SAMPLE_MS = 500                 // how long the processor is watched to see how busy the other programs keep it (see busyThreads)
+const BUSY_FEW = 2                         // threads left to the other programs in any case (see threadsAsked)
+const BUSY_SAMPLE_MS = 250                 // how long the processor is watched at least, to see how busy the other programs keep it (see busyThreads)
 // Memory one matching thread needs at its peak (see matcherPeakBytes). Every
 // table inflates to about 424 MB, which libs/audfprint/hash_table.py inflates
 // in place, and the rest grows with the database file: measured on Linux with
@@ -1137,7 +1141,7 @@ function loadSamples(modes, moveFolder){
 // originalPath: the song, or its copy (see COPIES_FOLDER).
 async function trimFile(ffmpegCommand, filename, originalPath, seconds){
     const trimmedPath = join(consts.PROCESSED_FOLDER, searchName(filename))
-    const cut = format => runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', originalPath, '-t', String(seconds), ...TRIM_COPY, ...format, '-y', trimmedPath])
+    const cut = format => runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', ...songInput(originalPath), '-t', String(seconds), ...TRIM_COPY, ...format, '-y', trimmedPath])
     try {
         try { await cut([]) }
         // The format the extension names cannot hold every audio: a file
@@ -1159,7 +1163,7 @@ async function trimFile(ffmpegCommand, filename, originalPath, seconds){
 // Only the first second is decoded, and nothing is written.
 async function audioProblem(ffmpegCommand, path){
     try {
-        await runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', path, '-map', '0:a:0', '-t', '1', '-f', 'null', '-'])
+        await runTool(ffmpegCommand, ['-nostdin', '-hide_banner', '-loglevel', 'error', ...songInput(path), '-map', '0:a:0', '-t', '1', '-f', 'null', '-'])
         return null
     }
     catch(error){
@@ -1167,6 +1171,8 @@ async function audioProblem(ffmpegCommand, path){
         // then left to the searches themselves.
         if(typeof error.code !== 'number')
             return null
+        if(/Format not on whitelist/i.test(error.stderr))
+            return t('audio_format_refused')
         return String(error.stderr || '').split('\n').map(line => line.trim().replace(/^\[[^\]]* @ 0x[0-9a-f]+\]\s*/i, '')).find(Boolean)
             || String(error.message).split('\n')[0]
     }
@@ -1528,8 +1534,11 @@ function setupAudfprint(folder){
     const found = searchFolder(folder)
     const explicitMerged = found.parts.length > 0 && isMerged(found.parts[found.parts.length - 1])
     const pklzFiles = fetchFingerprints(found.path, { skipMerged: !explicitMerged })
-    if(pklzFiles.length === 0)
-        exit(t('no_pklz_files_found', { folder: found.path }), Mode.AUDFPRINT)
+    if(pklzFiles.length === 0){
+        // A download that still has to be unzipped looks like an empty database.
+        const { archives } = listPklz(found.path)
+        exit(t(archives > 0 ? 'no_pklz_files_archives' : 'no_pklz_files_found', { folder: found.path, count: archives }), Mode.AUDFPRINT)
+    }
     writeFileSync(consts.PKLZS_FILE, pklzFiles.join('\n'))
     return { count: pklzFiles.length, path: found.path, parts: found.parts, shown: shownFolder(consts.DATABASE_FOLDER, found.parts) }
 }
@@ -1538,20 +1547,36 @@ function setupAudfprint(folder){
  * audfprint worker invocation
  * ------------------------------------------------------------------------ */
 
+// The worker, started before there is something for it to search (--wait): see
+// scripts/audfprint.js. If this process ends for any reason, the worker is
+// stopped with it instead of matching on with nobody reading its results.
+let audfprintWorker = null
+function startAudfprint(env){
+    // One that has ended since, by itself or stopped by the system, is replaced.
+    if(audfprintWorker && audfprintWorker.child.exitCode === null && audfprintWorker.child.signalCode === null)
+        return
+    if(audfprintWorker)
+        process.removeListener('exit', audfprintWorker.stop)
+    const { exe, preArgs } = splitCommand(env.NODE_COMMAND)
+    const child = spawn(exe, [...preArgs, consts.AUDFPRINT_SCRIPT, '--wait'], { windowsHide: true })
+    const stop = () => {
+        try { child.kill() }
+        catch { /* already gone */ }
+    }
+    process.on('exit', stop)
+    child.stdin.on('error', () => { /* it has ended; 'close' says so */ })
+    audfprintWorker = { child, stop, launchError: new Promise(resolve => { child.on('error', resolve) }) }
+}
+
 // timeoutSeconds: how long one database file may take before its matcher is
 // stopped, 0 for no limit. resumeFrom: a checkpoint of an earlier, unfinished attempt whose
 // results the worker starts from (only the files it had not finished are in
 // temp/_pklzs.txt then).
 function audfprint(env, threads, { timeoutSeconds, resumeFrom = null } = {}){
     return new Promise((resolve, reject) => {
-        const { exe, preArgs } = splitCommand(env.NODE_COMMAND)
-        const audfprintProcess = spawn(exe, [
-            ...preArgs,
-            consts.AUDFPRINT_SCRIPT,
-            '--threads', String(threads),
-            '--timeout', String(timeoutSeconds),
-            ...(resumeFrom ? ['--resume-from', resumeFrom] : [])
-        ], { windowsHide: true })
+        startAudfprint(env)
+        const { child: audfprintProcess, stop: stopWorker, launchError } = audfprintWorker
+        audfprintWorker = null
         const stderrTail = []
 
         // Line-buffered reads: child stdout "data" events can split mid-line,
@@ -1574,21 +1599,15 @@ function audfprint(env, threads, { timeoutSeconds, resumeFrom = null } = {}){
         // The other modes may still be searching while this runs (see
         // runMatchingStage), so a failure here does not exit(): it is handed
         // to the caller as an error marked "fatal", which lets them finish
-        // first. If the process ends for any other reason, the worker is
-        // stopped with it instead of matching on with nobody reading its
-        // results.
-        const stopWorker = () => {
-            try { audfprintProcess.kill() }
-            catch { /* already gone */ }
-        }
-        process.on('exit', stopWorker)
+        // first.
         const fatal = message => Object.assign(new Error(message), { fatal: true })
         let launchFailed = false
-        audfprintProcess.on('error', error => {
+        launchError.then(error => {
             launchFailed = true
             process.removeListener('exit', stopWorker)
             reject(fatal(t('audfprint_launch_failed', { audfprint: Mode.AUDFPRINT, error: error.message })))
         })
+        audfprintProcess.stdin.write(`${JSON.stringify({ threads, timeout: timeoutSeconds, resumeFrom })}\n`)
         audfprintProcess.on('close', code => {
             process.removeListener('exit', stopWorker)
             if(launchFailed)
@@ -1815,21 +1834,35 @@ function webhookHeader(mode, fileBasename){
 // message still sent: 'match' or 'nomatch'. null: all of them.
 let keptPosts = null
 
+// Every message waits WEBHOOK_SLEEP and goes out after the one before it, whoever
+// sends it: modes that search at the same time can both have something to say.
+let lastPost = Promise.resolve()
+function postInTurn(url, content, file){
+    const sent = lastPost.then(async () => {
+        await sleep(WEBHOOK_SLEEP)
+        return postWebhook(url, content, file)
+    })
+    lastPost = sent.catch(() => {})
+    return sent
+}
+
 // One way in for every post, so rate limiting, formatting and failure
 // reporting cannot drift between the four modes.
 // announce: false leaves the console line out when all went well (the
-// Audfprint summary at the end counts the match).
-async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile = null, { announce = true, entries = false } = {}){
+// Audfprint summary at the end counts the match). song: what was found, when
+// it fits on one line, so the console says it with or without Discord.
+async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile = null, { announce = true, entries = false, song = null } = {}){
+    if(announce && song)
+        success(t('match_found_song', { file: fileBasename, song }), mode)
     // A run without Discord messages (--no-discord, or --no-prompt without a
     // webhook), or with only the "no match found" ones.
     if(!env.WEBHOOK_URL || keptPosts === 'nomatch'){
-        if(announce)
+        if(announce && !song)
             success(t('match_found', { file: fileBasename, mode }), mode)
         return false
     }
     const { content, truncated } = codeBlockMessage(webhookHeader(mode, fileBasename), report, { entries })
-    await sleep(WEBHOOK_SLEEP)
-    const sent = await postWebhook(env.WEBHOOK_URL, content,
+    const sent = await postInTurn(env.WEBHOOK_URL, content,
         truncated ? fullReportFile : null)
     if(sent && announce)
         success(t(truncated ? 'match_found_webhook_sent_attached' : 'match_found_webhook_sent', { file: fileBasename, mode }), mode)
@@ -1845,8 +1878,7 @@ async function sendMatchWebhook(env, mode, fileBasename, report, fullReportFile 
 async function sendNoMatchWebhook(env, mode, fileBasename, note = ''){
     if(!env.WEBHOOK_URL || keptPosts === 'match')
         return false
-    await sleep(WEBHOOK_SLEEP)
-    const sent = await postWebhook(env.WEBHOOK_URL,
+    const sent = await postInTurn(env.WEBHOOK_URL,
         `${webhookHeader(mode, fileBasename)}${escapeMarkdown(`${t('webhook_no_match_suffix')}${note}`)}`)
     if(!sent)
         warning(t('no_match_webhook_failed', { file: fileBasename, mode }), mode)
@@ -2006,10 +2038,12 @@ function matchOf(record, query){
     // agrees with the percentage next to it: 40 / 2001 = 1.999% prints, and
     // counts, as 2.00%.
     const consistencyPct = rawCommon > 0 ? Number(((aligned / rawCommon) * 100).toFixed(2)) : 0
+    // The name comes from the database file, which can be anyone's.
+    const matchedFile = printable(record.matched_file)
     return {
         query,
-        matched_file: String(record.matched_file ?? ''),
-        matched_basename: fileNameOf(record.matched_file ?? ''),
+        matched_file: matchedFile,
+        matched_basename: fileNameOf(matchedFile),
         aligned_hashes: aligned,
         raw_common_hashes: rawCommon,
         consistency_pct: consistencyPct,
@@ -2092,7 +2126,7 @@ const DISCORD_FILE_BYTES = 8 * 2 ** 20
 const TSV_BOM = '﻿'
 const TSV_COLUMNS = ['label', 'ladder_a', 'ladder_b', 'ladder_c', 'input_file', 'matched_basename', 'aligned_hashes', 'raw_common_hashes', 'consistency_pct', 'hits', 'rank', 'offset_s', 'matched_file', 'source_pklz', 'credits']
 // A tab or a line break in a cell would start a new cell or row.
-const cleanText = value => String(value ?? '').replace(/[\t\r\n]+/g, ' ')
+const cleanText = printable
 // Excel reads a cell that starts with = + - or @ as a formula, and a file
 // name like "-m828BrXeSc - ....mp3" becomes #NAME?. Only text cells get the
 // apostrophe that stops it: a negative offset stays a number.
@@ -2296,11 +2330,48 @@ function appendSummary(text){
         appendFileSync(summaryFiles.summary, text, 'utf-8')
 }
 
+// !summary lists the answers of the other modes song by song, and those of a
+// song in the order of the modes. They search at the same time and are not done
+// in that order, so each search has its turn here: { mode, fileBasename, text,
+// done }. An answer is written once every search before it is done, or when the
+// run ends early.
+const summaryTurns = []
+
+function planSummaryTurns(songs, modes){
+    for(const song of songs)
+        for(const mode of modes)
+            summaryTurns.push({ mode, fileBasename: basename(song), text: '', done: false })
+    // Before dropBareSummaries looks at how much there is.
+    process.prependListener('exit', () => writeSummaryTurns(true))
+}
+
+function writeSummaryTurns(all = false){
+    while(summaryTurns.length > 0 && (all || summaryTurns[0].done)){
+        const { mode, fileBasename, text } = summaryTurns.shift()
+        try {
+            if(text !== '')
+                appendSummary(text)
+        }
+        catch(error){ warning(t('result_log_write_failed', { mode, file: fileBasename, error: error.message }), mode) }
+    }
+}
+
+// The search a mode is on, or was on when done is given.
+function summaryTurn(mode, { done = false } = {}){
+    const turn = summaryTurns.find(turn => turn.mode === mode && !turn.done)
+    if(turn && done){
+        turn.done = true
+        writeSummaryTurns()
+    }
+    return turn
+}
+
 // The answer of another mode for a song, in !summary as in its own file.
 function summaryModeAnswer(mode, fileBasename, text, resultsFile){
     const ownFile = resultsFile ? `\n(${t('summary_results_file', { file: basename(resultsFile) })})\n` : ''
-    try { appendSummary(`--- [${mode}] ${fileBasename} ---\n${String(text).trimEnd()}\n${ownFile}`) }
-    catch(error){ warning(t('result_log_write_failed', { mode, file: fileBasename, error: error.message }), mode) }
+    const turn = summaryTurn(mode)
+    if(turn)
+        turn.text += `--- [${mode}] ${fileBasename} ---\n${String(text).trimEnd()}\n${ownFile}`
 }
 
 /*
@@ -2613,8 +2684,7 @@ async function sendSummaryWebhook(env, songs, total){
     if(matched.length === 0){
         if(keptPosts === 'match')
             return
-        await sleep(WEBHOOK_SLEEP)
-        if(!await postWebhook(env.WEBHOOK_URL, escapeMarkdown(t('webhook_summary_none', { mode: Mode.AUDFPRINT, total }))))
+        if(!await postInTurn(env.WEBHOOK_URL, escapeMarkdown(t('webhook_summary_none', { mode: Mode.AUDFPRINT, total }))))
             failed()
         return
     }
@@ -2637,8 +2707,7 @@ async function sendSummaryWebhook(env, songs, total){
         const content = index === 0
             ? codeBlockMessage(header, bodyOf(Math.max(1, shown)), { entries: true }).content
             : escapeMarkdown(t('webhook_summary_part', { mode: Mode.AUDFPRINT, part: index + 1, parts: attachments.length }))
-        await sleep(WEBHOOK_SLEEP)
-        if(await postWebhook(env.WEBHOOK_URL, content, file))
+        if(await postInTurn(env.WEBHOOK_URL, content, file))
             sent += 1
         if(file !== summaryFiles.summary)
             dropTemp(file)
@@ -2866,8 +2935,7 @@ async function reportFailedShards(env, pklzCount){
         reason: t(outOfMemory ? 'failed_shards_reason_oom' : 'failed_shards_reason_corrupt')
     })), listing)
     if(env.WEBHOOK_URL){
-        await sleep(WEBHOOK_SLEEP)
-        if(!await postWebhook(env.WEBHOOK_URL, content, truncated ? FAILED_PKLZS_FILE : null))
+        if(!await postInTurn(env.WEBHOOK_URL, content, truncated ? FAILED_PKLZS_FILE : null))
             warning(t('failed_shards_webhook_failed'), Mode.AUDFPRINT)
     }
     return lines
@@ -3122,18 +3190,44 @@ function announceMusicbrainz(env, line, file){
         warning(t('acoustid_key_rejected', { key: maskKey(entry.dropped) }), Mode.MUSICBRAINZ)
 }
 
-async function musicbrainz(env, file, extension, duration){
+// The milliseconds between two lookups, as the last song left them: AcoustID can
+// ask for fewer (0 before the first song: the script's own).
+let musicbrainzInterval = 0
+
+// The fingerprints of a song, for scripts/musicbrainz.js, in temp/<name>.json.
+// Those of the next song are made while AcoustID is asked about this one.
+const fingerprintsAhead = new Map()
+function fingerprintSong(env, file, extension){
+    const ahead = fingerprintsAhead.get(file)
+    fingerprintsAhead.delete(file)
+    // "--name=value", not "--name value": yargs takes a value that starts
+    // with "-" for an option of its own, so an input file whose name starts
+    // with one ("-abc.mp3") would arrive as --file true and crash the script.
+    return ahead || runTool(env.NODE_COMMAND, [consts.FPCALC_SCRIPT, `--file=${file}`, `--extension=${extension}`])
+}
+
+function fingerprintAhead(env, file, next, extension){
+    // Two songs with one name ("a.mp3" and "a.flac") have one file in temp/.
+    const name = path => trimExtension(basename(path)).toLowerCase()
+    if(!next || name(next) === name(file))
+        return
+    const ahead = fingerprintSong(env, next, extension)
+    ahead.catch(() => { /* said when it is this song's turn */ })
+    fingerprintsAhead.set(next, ahead)
+}
+
+// next: the song after this one, if there is one.
+async function musicbrainz(env, file, extension, duration, next){
     const fileBasename = basename(file)
     const searched = { file: fileBasename, extension: Number(extension), durations: duration }
     try {
-        // "--name=value", not "--name value": yargs takes a value that starts
-        // with "-" for an option of its own, so an input file whose name starts
-        // with one ("-abc.mp3") would arrive as --file true and crash the script.
-        await runTool(env.NODE_COMMAND, [consts.FPCALC_SCRIPT, `--file=${file}`, `--extension=${extension}`])
+        await fingerprintSong(env, file, extension)
+        fingerprintAhead(env, file, next, extension)
         const answer = await scriptAnswer(runToolLines(env.NODE_COMMAND, [consts.MUSICBRAINZ_SCRIPT, `--file=${fileBasename}`, `--duration=${duration}`,
-            `--min-score=${MUSICBRAINZ_MIN_SCORE}`, `--key-index=${musicbrainzKeyIndex}`, `--log=${searchLog(MUSICBRAINZ_DEBUG_LOG)}`],
+            `--min-score=${MUSICBRAINZ_MIN_SCORE}`, `--key-index=${musicbrainzKeyIndex}`, `--interval=${musicbrainzInterval}`, `--log=${searchLog(MUSICBRAINZ_DEBUG_LOG)}`],
         line => announceMusicbrainz(env, line, fileBasename)), 'matches')
         musicbrainzKeyIndex = answer.keyIndex
+        musicbrainzInterval = answer.interval
         if(answer.noKeysLeft)
             musicbrainzStopped = true
         const found = answer.matches.length > 0
@@ -3322,7 +3416,7 @@ function ffmpegDuration(text){
 async function probeAudio(env, file){
     let text
     // With no output file FFmpeg only describes the input, and exits with an error.
-    try { text = (await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file])).stderr }
+    try { text = (await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', ...songInput(file)])).stderr }
     catch(error){ text = error.stderr }
     text = String(text || '')
     const mp3 = /Input #0, mp3,/.test(text)
@@ -3330,7 +3424,7 @@ async function probeAudio(env, file){
     if(!cut && !/Estimating duration from bitrate/i.test(text))
         return { duration: ffmpegDuration(text), mp3 }
     try {
-        const { stderr } = await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-i', file, '-map', '0:a:0', '-f', 'null', '-'])
+        const { stderr } = await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', ...songInput(file), '-map', '0:a:0', '-f', 'null', '-'])
         const last = [...String(stderr).matchAll(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop()
         if(last)
             return { duration: Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]), mp3 }
@@ -3351,7 +3445,7 @@ async function audiotagUpload(env, file, settings){
     mkdirSync(AUDIOTAG_UPLOAD_FOLDER, { recursive: true })
     const upload = join(AUDIOTAG_UPLOAD_FOLDER, `${trimExtension(basename(file))}.flac`)
     const encode = length => runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-        ...(looped ? ['-stream_loop', '-1'] : []), '-i', file, '-t', String(length), ...AUDIOTAG_NATIVE, '-y', upload])
+        ...(looped ? ['-stream_loop', '-1'] : []), ...songInput(file), '-t', String(length), ...AUDIOTAG_NATIVE, '-y', upload])
     let sent = looped ? shortest : whole
     // A song played over gets a second more than is searched: resampling it
     // leaves the copy a few hundredths of a second short.
@@ -3504,18 +3598,16 @@ async function audiotag(env, file){
 
 // scripts/shazam.py reads a 16 kHz mono WAV, cuts it into 12-second windows
 // and answers with one line of JSON at the end, after a line for each pause
-// and each long wait it makes (see announceShazam). It exits with this code
-// when the installed shazamio is older than 0.9.0.
+// and each long wait it makes (see announceShazam).
 const SHAZAM_FOLDER = join(consts.TEMP_FOLDER, 'shazam')
 const SHAZAM_WINDOW_SECONDS = 12
-const SHAZAM_TOO_OLD_EXIT = 3
 
 // Like Audiotag's: one line per song with what every window got, and every
 // answer from Shazam's server as it came.
 const SHAZAM_ACTIVITY_LOG = '_shazam_activity.jsonl'
 const SHAZAM_DEBUG_LOG = '_shazam_debug.jsonl'
 
-// Set when shazamio is too old, or when Shazam still limits the searches or
+// Set when Shazam still limits the searches or
 // gives no answer after every pause: every later song would fail the same way.
 let shazamStopped = false
 let shazamSettings = null
@@ -3570,19 +3662,87 @@ function announceShazam(line, file){
     warning(t(text, { file, seconds: entry.pause, timeout: entry.timeout, then }) + span, Mode.SHAZAM)
 }
 
+// scripts/shazam.py --serve, started once and asked about one song after the
+// other: Python and shazamio take about a second to load. It is started before
+// the first song is ready, and answers with the version of shazamio first.
+let shazamHelper = null
+
+function startShazam(env){
+    const { exe, preArgs } = splitCommand(env.PYTHON_COMMAND)
+    const helper = { child: null, stderr: '', asked: null, version: null }
+    let tellVersion
+    helper.version = new Promise(resolve => { tellVersion = resolve })
+    const answered = (error, answer) => {
+        const { asked } = helper
+        helper.asked = null
+        if(asked && error)
+            asked.reject(error)
+        else if(asked)
+            asked.resolve(answer)
+    }
+    const ended = error => {
+        process.removeListener('exit', stopShazam)
+        if(shazamHelper === helper)
+            shazamHelper = null
+        tellVersion(null)
+        answered(Object.assign(error, { stderr: helper.stderr }))
+    }
+    shazamHelper = helper
+    process.on('exit', stopShazam)
+    helper.child = spawn(exe, [...preArgs, consts.SHAZAM_SCRIPT, '--serve'], { windowsHide: true })
+    helper.child.stderr.setEncoding('utf8')
+    helper.child.stderr.on('data', chunk => { helper.stderr = (helper.stderr + chunk).slice(-4096) })
+    helper.child.stdin.on('error', () => { /* it has ended; 'close' says so */ })
+    helper.child.on('error', ended)
+    helper.child.on('close', code => ended(new Error(t('python_exited', { code }))))
+    readline.createInterface({ input: helper.child.stdout }).on('line', line => {
+        let entry
+        try { entry = JSON.parse(line) }
+        catch { return }
+        if(entry.ready !== undefined)
+            tellVersion(entry.ready)
+        else if(entry.failed !== undefined)
+            answered(Object.assign(new Error(entry.failed), { stderr: entry.failed }))
+        // Only the answer has the windows, not the lines before it.
+        else if(entry.windows !== undefined)
+            answered(null, entry)
+        else if(helper.asked)
+            helper.asked.onLine(line.trim())
+    })
+    return helper
+}
+
+// It has nothing left to do once a song is answered, so it can be stopped at
+// any time between two songs.
+function stopShazam(){
+    if(!shazamHelper)
+        return
+    const { child } = shazamHelper
+    shazamHelper = null
+    try { child.kill() }
+    catch { /* already gone */ }
+}
+
+// One song at a time. Resolves to the answer; rejects when it has none.
+function askShazam(env, request, onLine){
+    return new Promise((resolve, reject) => {
+        const helper = shazamHelper || startShazam(env)
+        helper.asked = { resolve, reject, onLine }
+        helper.child.stdin.write(`${JSON.stringify(request)}\n`)
+    })
+}
+
 async function shazam(env, file){
     const fileBasename = basename(file)
     const wav = join(SHAZAM_FOLDER, `${trimExtension(fileBasename)}.wav`)
     try {
         mkdirSync(SHAZAM_FOLDER, { recursive: true })
-        await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
+        await runTool(env.FFMPEG_COMMAND, ['-nostdin', '-hide_banner', '-loglevel', 'error', ...songInput(file), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-y', wav])
         const { SHAZAM_MAX_WINDOWS: maxWindows, SHAZAM_GIVE_UP_AFTER: giveUpAfter } = shazamSettings || readShazamSettings(env)
-        const answer = await scriptAnswer(runToolLines(env.PYTHON_COMMAND,
-            [consts.SHAZAM_SCRIPT, wav, '--log', searchLog(SHAZAM_DEBUG_LOG), '--name', fileBasename, '--sent', consts.SHAZAM_SENT_FILE,
-                ...(shazamSpan > 0 ? ['--span', String(shazamSpan)] : []),
-                ...(maxWindows !== null ? ['--max-windows', String(maxWindows)] : []),
-                ...(giveUpAfter !== null ? ['--give-up-after', String(giveUpAfter)] : [])],
-            line => announceShazam(line, fileBasename)), 'windows')
+        const answer = await askShazam(env, {
+            file: wav, log: searchLog(SHAZAM_DEBUG_LOG), name: fileBasename, sent: consts.SHAZAM_SENT_FILE,
+            span: shazamSpan, max_windows: maxWindows, give_up_after: giveUpAfter
+        }, line => announceShazam(line, fileBasename))
         if(Number.isFinite(answer.span))
             shazamSpan = answer.span
         appendLogLine(searchLog(SHAZAM_ACTIVITY_LOG), {
@@ -3590,6 +3750,7 @@ async function shazam(env, file){
             resultStatus: answer.confirmed ? 'found' : answer.song ? 'found_once' : answer.stopped === 'rate limited' ? 'rate_limited' : answer.stopped ? 'no_answer' : 'not_found',
             song: answer.song,
             link: answer.link,
+            youtube: answer.youtube,
             skew: answer.skew,
             seconds: answer.seconds,
             maxWindows: answer.max_windows,
@@ -3598,7 +3759,12 @@ async function shazam(env, file){
         })
         if(answer.confirmed || !answer.stopped)
             noteAnswer(file, Mode.SHAZAM)
-        const song = [answer.song, answer.link].filter(Boolean).join('\n')
+        // Looked up by the names of the song and the artist, so it is there to
+        // compare by ear and proves nothing (see scripts/shazam.py).
+        const video = answer.youtube
+            ? t('shazam_youtube', { link: answer.youtube.link, title: answer.youtube.title || answer.song })
+            : null
+        const song = [answer.song, answer.link, video].filter(Boolean).join('\n')
         const where = { found: answer.at.length, tried: answer.tried, seconds: SHAZAM_WINDOW_SECONDS }
         if(answer.song && answer.confirmed){
             // Confirmed by a single part only when the song is too short for
@@ -3606,12 +3772,16 @@ async function shazam(env, file){
             const note = answer.at.length === 1 ? t('shazam_found_short', where) : t('shazam_found_in', where)
             const resultsFile = createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${note}\n`)
             summaryModeAnswer(Mode.SHAZAM, fileBasename, song, resultsFile)
-            await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile)
+            await sendMatchWebhook(env, Mode.SHAZAM, fileBasename, song, resultsFile, { song: answer.song })
+            if(video)
+                info(video, Mode.SHAZAM)
         }
         else if(answer.song){
             // Found in one window only: kept for a look, not posted.
             createResultsLog(trimExtension(fileBasename), Mode.SHAZAM, `${song}\n${t('shazam_found_once', where)}\n`)
             info(t('shazam_unconfirmed', { file: fileBasename, song: answer.song, tried: answer.tried }), Mode.SHAZAM)
+            if(video)
+                info(video, Mode.SHAZAM)
             await sendNoMatchWebhook(env, Mode.SHAZAM, fileBasename)
         }
         // A song Shazam stopped answering about is not one it doesn't know,
@@ -3628,12 +3798,7 @@ async function shazam(env, file){
     }
     catch(error){
         appendLogLine(searchLog(SHAZAM_ACTIVITY_LOG), { file: fileBasename, resultStatus: 'error', error: toolError(error) })
-        if(error.code === SHAZAM_TOO_OLD_EXIT){
-            shazamStopped = true
-            warning(t('shazam_too_old', { version: String(error.stderr || '').trim() }), Mode.SHAZAM)
-        }
-        else
-            warning(t('search_failed', { mode: Mode.SHAZAM, file: fileBasename, error: toolError(error) }), Mode.SHAZAM)
+        warning(t('search_failed', { mode: Mode.SHAZAM, file: fileBasename, error: toolError(error) }), Mode.SHAZAM)
     }
     finally {
         dropTemp(wav)
@@ -3649,12 +3814,15 @@ const gigabytes = bytes => (bytes / 2 ** 30).toFixed(1)
 // The node, python and ffmpeg this run will really use (utils/toolchain.js),
 // checked before any work is done. Stops with every problem listed when one
 // that is needed is missing or too old; returns the probe for the recipe.
-async function checkTools(env, needs){
-    const result = await checkToolchain({
+// meanwhile: work to do while the tools are being asked.
+async function checkTools(env, needs, meanwhile = () => {}){
+    const checking = checkToolchain({
         node: splitCommand(env.NODE_COMMAND),
         python: splitCommand(env.PYTHON_COMMAND),
         ffmpeg: splitCommand(env.FFMPEG_COMMAND)
     }, needs)
+    meanwhile()
+    const result = await checking
     info(t('tools_line', { tools: describeToolchain(result) }))
     for(const note of result.notes)
         warning(note)
@@ -3685,20 +3853,40 @@ function threadsAllowed(){
     return availableParallelism()
 }
 
+// The processor's time so far, in ms: { at, busy, all, own }, own being what
+// this program used of it.
+function processorTimes(){
+    const { user, system } = process.cpuUsage()
+    return cpus().reduce((sum, { times: { user, nice, sys, irq, idle } }) => {
+        sum.busy += user + nice + sys + irq
+        sum.all += user + nice + sys + irq + idle
+        return sum
+    }, { at: performance.now(), busy: 0, all: 0, own: (user + system) / 1000 })
+}
+
 // How many processor threads the other programs keep busy: the share of
-// processor time that was not idle over BUSY_SAMPLE_MS, times the processor's
-// threads, rounded. Watched once per run, before WerZatSong starts any work of
-// its own.
+// processor time that was not idle since WerZatSong started, without its own,
+// times the processor's threads, rounded. Asked once per run, before
+// WerZatSong starts any other program; the start itself usually takes about as
+// long as BUSY_SAMPLE_MS, so there is little left to wait for. When that says
+// more than BUSY_FEW, it may only have been a moment (a virus scanner looks at
+// what starts, too), so the processor is watched once more and the lower number
+// counts.
 let busyThreadsSeen = null
 function busyThreads(){
+    const busySince = before => {
+        const left = BUSY_SAMPLE_MS - (performance.now() - before.at)
+        if(left > 0)
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, left)
+        const now = processorTimes()
+        const all = now.all - before.all
+        const others = Math.max(0, now.busy - before.busy - (now.own - before.own))
+        return all > 0 ? Math.round(others / all * availableParallelism()) : 0
+    }
     if(busyThreadsSeen === null){
-        const times = () => cpus().reduce((sum, { times: { user, nice, sys, irq, idle } }) =>
-            ({ busy: sum.busy + user + nice + sys + irq, all: sum.all + user + nice + sys + irq + idle }), { busy: 0, all: 0 })
-        const before = times()
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, BUSY_SAMPLE_MS)
-        const after = times()
-        const all = after.all - before.all
-        busyThreadsSeen = all > 0 ? Math.round((after.busy - before.busy) / all * availableParallelism()) : 0
+        busyThreadsSeen = busySince(processorAtStart)
+        if(busyThreadsSeen > BUSY_FEW)
+            busyThreadsSeen = Math.min(busyThreadsSeen, busySince(processorTimes()))
     }
     return busyThreadsSeen
 }
@@ -4374,7 +4562,13 @@ async function init(){
             env.WEBHOOK_URL = validatedWebhook
             success(t('webhook_set_successfully'), 'discord')
         }
-        keptPosts = setup.keptPosts
+        // Enter instead of a webhook: this run posts nothing.
+        const declined = validatedWebhook === ''
+        if(declined){
+            env.WEBHOOK_URL = ''
+            info(t('discord_declined'), 'discord')
+        }
+        keptPosts = declined ? null : setup.keptPosts
         if(keptPosts)
             info(t(`discord_keep_${keptPosts}`), 'discord')
     }
@@ -4433,6 +4627,8 @@ async function init(){
     const { audioFiles, precomputedFiles, originals, fingerprintsOnly } = loadSamples(modes, moveFolder)
     const trimming = !isNaN(Number(trim)) && trim > 0
     const audfprintMode = modes.includes(Mode.AUDFPRINT)
+    // Beside the other tools: loading shazamio takes Python about a second.
+    const shazamioAsked = modes.includes(Mode.SHAZAM) ? startShazam(env).version : null
     const tools = await checkTools(env, {
         workerNode: audfprintMode || modes.includes(Mode.MUSICBRAINZ),
         python: audfprintMode || modes.includes(Mode.SHAZAM),
@@ -4442,12 +4638,19 @@ async function init(){
         // with it for every --extension.
         trimmer: (trimming && audioFiles.length > 0) || modes.some(mode => mode !== Mode.AUDFPRINT),
         fpcalc: modes.includes(Mode.MUSICBRAINZ)
+    }, () => {
+        if(!audfprintMode)
+            return
+        startAudfprint(env)
+        // The results need them, and there is nothing else to do right now.
+        readCreditsAhead()
     })
     // Checked once: without shazamio, or with one too old, every song would
     // fail the same way.
     if(modes.includes(Mode.SHAZAM)){
-        const shazamio = await shazamioVersion(splitCommand(env.PYTHON_COMMAND))
+        const shazamio = shazamioStatus(await shazamioAsked)
         if(!shazamio.recent){
+            stopShazam()
             const reason = shazamio.version ? t('shazam_too_old', { version: shazamio.version }) : t('shazam_missing', { command: env.PYTHON_COMMAND })
             if(modes.length === 1)
                 exit(reason, Mode.SHAZAM)
@@ -4491,34 +4694,52 @@ async function init(){
         // sideBySide: this loop runs while the matching stage does, and
         // temp/_other_modes.json says which files it has not searched yet, for
         // --resume to mention if the run is stopped.
+        const sequential = ['on', '1', 'yes', 'true'].includes(String(env.SEQUENTIAL_MODES || '').trim().toLowerCase())
         const searchOtherModes = async sideBySide => {
-            const pending = songs.map(song => basename(song))
+            const searches = {
+                [Mode.MUSICBRAINZ]: { stopped: () => musicbrainzStopped, search: (song, next) => musicbrainz(env, song, extension, duration, next) },
+                [Mode.AUDIOTAG]: { stopped: () => audiotagStopped, search: song => audiotag(env, song) },
+                [Mode.SHAZAM]: { stopped: () => shazamStopped, search: song => shazam(env, song) }
+            }
+            const services = Object.keys(searches).filter(mode => modes.includes(mode))
+            planSummaryTurns(songs, services)
+            // How many services have not searched each song yet.
+            const left = songs.map(() => services.length)
             const notePending = () => {
                 if(!sideBySide)
                     return
+                const pending = songs.filter((_, index) => left[index] > 0).map(song => basename(song))
                 try { writeFileSync(OTHER_MODES_FILE, JSON.stringify({ modes: songModes.join(', '), pending }), 'utf-8') }
                 catch { /* only --resume's note depends on it */ }
             }
             notePending()
-            for(const song of songs){
-                const songName = basename(song)
-                if(modes.includes(Mode.MUSICBRAINZ) && !musicbrainzStopped){
-                    info(t('searching_file_with_mode', { file: songName, mode: Mode.MUSICBRAINZ }), Mode.MUSICBRAINZ)
-                    await musicbrainz(env, song, extension, duration)
+            const searchOne = async (mode, index) => {
+                if(!searches[mode].stopped()){
+                    info(t('searching_file_with_mode', { file: basename(songs[index]), mode }), mode)
+                    await searches[mode].search(songs[index], songs[index + 1])
                 }
-                if(modes.includes(Mode.AUDIOTAG) && !audiotagStopped){
-                    info(t('searching_file_with_mode', { file: songName, mode: Mode.AUDIOTAG }), Mode.AUDIOTAG)
-                    await audiotag(env, song)
-                }
-                if(modes.includes(Mode.SHAZAM) && !shazamStopped){
-                    info(t('searching_file_with_mode', { file: songName, mode: Mode.SHAZAM }), Mode.SHAZAM)
-                    await shazam(env, song)
-                }
-                pending.shift()
-                notePending()
+                summaryTurn(mode, { done: true })
+                left[index] -= 1
+                if(left[index] === 0)
+                    notePending()
             }
+            if(sequential){
+                for(const index of songs.keys())
+                    for(const mode of services)
+                        await searchOne(mode, index)
+            }
+            else {
+                // All of them get to their end, even if one stops unexpectedly.
+                const ends = await Promise.allSettled(services.map(async mode => {
+                    for(const index of songs.keys())
+                        await searchOne(mode, index)
+                }))
+                const broken = ends.find(({ status }) => status === 'rejected')
+                if(broken)
+                    throw broken.reason
+            }
+            stopShazam()
         }
-        const sequential = ['on', '1', 'yes', 'true'].includes(String(env.SEQUENTIAL_MODES || '').trim().toLowerCase())
         const reservedName = songs.some(song => RESERVED_TEMP_NAMES.has(trimExtension(basename(song)).toLowerCase()))
         if(modes.includes(Mode.AUDFPRINT) && afpts.length > 0 && songs.length > 0 && !sequential && !reservedName){
             info(t('other_modes_side_by_side', { modes: songModes.join(', '), audfprint: Mode.AUDFPRINT }))

@@ -164,11 +164,14 @@ function welcomeMessage(){
 }
 
 // A URL is only kept once the welcome message has really been posted with it.
+// null: nothing had to be asked. '': Enter alone, to go on without Discord.
 async function validateWebhook(webhook){
     if(!webhook || !WEBHOOK_REGEX.test(webhook)){
         warning(t('webhook_missing_warning'), 'discord')
         while(true){
             const webhookInput = await requestCleanValue(t('webhook_prompt'))
+            if(webhookInput === '')
+                return ''
             if(WEBHOOK_REGEX.test(webhookInput) && await postWebhook(webhookInput, welcomeMessage())){
                 saveEnvValue('WEBHOOK_URL', webhookInput)
                 return webhookInput
